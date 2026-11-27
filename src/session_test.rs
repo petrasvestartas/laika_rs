@@ -938,7 +938,7 @@ pub fn run_session_json_roundtrip() -> TestResult {
     })
 }
 
-pub fn run_laika_protobuf_roundtrip() -> TestResult {
+pub fn run_session_protobuf_roundtrip() -> TestResult {
     MINI_TEST!("Protobuf Roundtrip", {
         use crate::Point;
         use crate::Session;
@@ -4503,7 +4503,7 @@ REGISTER_MINI_TEST!(
 REGISTER_MINI_TEST!(
     "Session",
     "Protobuf Roundtrip",
-    crate::session_test::run_laika_protobuf_roundtrip
+    crate::session_test::run_session_protobuf_roundtrip
 );
 REGISTER_MINI_TEST!(
     "Session",

@@ -3605,7 +3605,7 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
         RegisteredTest {
             group: "Session",
             name: "Protobuf Roundtrip",
-            func: run_laika_protobuf_roundtrip,
+            func: run_session_protobuf_roundtrip,
         },
         RegisteredTest {
             group: "Session",
