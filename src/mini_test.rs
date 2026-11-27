@@ -5863,7 +5863,7 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
 }
 
 /// Run all registered Rust mini-tests for this crate and write JSON results
-/// to the session_tests/laika_rs directory, matching the layout of the
+/// to the laika_tests/laika_rs directory, matching the layout of the
 /// Python and C++ mini-test frameworks.
 pub fn run_all(language: &str) -> Result<(), Box<dyn std::error::Error>> {
     let _ = language; // kept for symmetry with other languages
@@ -5946,12 +5946,12 @@ pub fn run_all(language: &str) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
 
-    // Compute output directory: repo_root/session_tests/laika_rs
+    // Compute output directory: repo_root/laika_tests/laika_rs
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repo_root = manifest_dir
         .parent()
         .ok_or("Failed to find repo root from CARGO_MANIFEST_DIR")?;
-    let out_dir = repo_root.join("session_tests").join("laika_rs");
+    let out_dir = repo_root.join("laika_tests").join("laika_rs");
     fs::create_dir_all(&out_dir)?;
 
     // Build canonical ordering from get_all_tests()
