@@ -1,4 +1,4 @@
-// Session datastructure benchmark (SESSION_DATASTRUCTURE_PLAN.md).
+// Session datastructure benchmark.
 // Run: cargo run --release --example bench_session
 // Baseline 2026-08-01 pre-P1:  add 3161ms, +2530MB, pb_loads 2819ms, clone 1503ms
 // After P1 (boxed Geometry):   add  862ms,  +768MB, pb_loads  712ms, clone  613ms

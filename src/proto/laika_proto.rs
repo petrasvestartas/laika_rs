@@ -605,8 +605,7 @@ pub struct Element {
     /// `name` every Vector sub-message carries ("my_vector", 11 B) is meaningless on one. Packed
     /// means a fixed stride, no per-entry String allocated on decode, and no serialize-then
     /// -reparse round trip in any of the three kernels - and it matches every other coordinate
-    /// field in the schema. Decode cost, not file size, is where this schema pays; see
-    /// SESSION_DATASTRUCTURE_PLAN.md P6.
+    /// field in the schema. Decode cost, not file size, is where this schema pays.
     #[prost(double, repeated, tag = "12")]
     pub insertion_vectors: ::prost::alloc::vec::Vec<f64>,
     /// NOMINAL extents in the element's own frame - authored design intent, NOT a measurement.
