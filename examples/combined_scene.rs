@@ -5,7 +5,7 @@
 // The shift is stored ONCE per file, on that file's group node in the session tree - never baked
 // into coordinates. Objects inherit it through the tree (Session::world_xform), and the viewer
 // uploads that matrix as the instance row, so placement costs nothing and geometry stays as authored.
-// cd /home/petras/code/code_rust/session/laika_rs
+// cd /home/petras/code/code_rust/laika/laika_rs
 // cargo run --release --example combined_scene
 use std::collections::HashMap;
 

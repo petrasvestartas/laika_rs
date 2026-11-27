@@ -53,6 +53,6 @@ fn main() {
 /*
 description: import every sheet in SHEETS from laika_viewer/assets/pdf into assets/pb, fonts into assets/fonts.
 
-directory: cd ~/code/code_cpp/wood_research/session/laika_rs
+directory: cd ~/code/code_cpp/wood_research/laika/laika_rs
 run: cargo run --release --features pdf --bin pdf_import
 */
