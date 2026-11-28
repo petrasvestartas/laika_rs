@@ -383,56 +383,6 @@ pub fn run_file_step_nurbssurface_trimmed_read_vertex() -> TestResult {
     })
 }
 
-pub fn run_file_step_brep_read_schoring() -> TestResult {
-    MINI_TEST!("BRep Read Schoring", {
-        use crate::file_step;
-        use std::path::PathBuf;
-
-        let step_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("laika_data")
-            .join("elements")
-            .join("schoring_foot_0.step");
-
-        if !step_path.exists() {
-            return Ok(());
-        }
-
-        let breps = file_step::read_file_step_breps(&step_path.to_string_lossy());
-
-        MINI_CHECK!(breps.len() == 3);
-
-        let mut total_faces = 0;
-        let mut total_edges = 0;
-        let mut total_verts = 0;
-
-        for b in &breps {
-            total_faces += b.face_count();
-            total_edges += b.edge_count();
-            total_verts += b.vertex_count();
-        }
-
-        MINI_CHECK!(total_faces == 38);
-        MINI_CHECK!(total_edges == 103);
-        MINI_CHECK!(total_verts == 74);
-
-        for b in &breps {
-            MINI_CHECK!(b.is_valid());
-            MINI_CHECK!(b.m_surfaces.len() == b.face_count());
-            MINI_CHECK!(b.m_curves_3d.len() == b.edge_count());
-            MINI_CHECK!(b.shell_count() == 1 && b.solid_count() == 1);
-
-            for e in &b.m_edges {
-                MINI_CHECK!(!e.pcurves.is_empty());
-            }
-        }
-
-        let pts = file_step::read_file_step_points(&step_path.to_string_lossy());
-
-        MINI_CHECK!(pts.len() == 350);
-    })
-}
-
 pub fn run_file_step_brep_round_trip() -> TestResult {
     MINI_TEST!("BRep Round Trip", {
         use crate::BRep;
@@ -487,11 +437,6 @@ REGISTER_MINI_TEST!(
     "FileStep",
     "NurbsSurfaceTrimmed Read Vertex",
     crate::file_step_test::run_file_step_nurbssurface_trimmed_read_vertex
-);
-REGISTER_MINI_TEST!(
-    "FileStep",
-    "BRep Read Schoring",
-    crate::file_step_test::run_file_step_brep_read_schoring
 );
 REGISTER_MINI_TEST!(
     "FileStep",

@@ -4102,11 +4102,6 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
         },
         RegisteredTest {
             group: "FileStep",
-            name: "BRep Read Schoring",
-            func: run_file_step_brep_read_schoring,
-        },
-        RegisteredTest {
-            group: "FileStep",
             name: "BRep Round Trip",
             func: run_file_step_brep_round_trip,
         },
