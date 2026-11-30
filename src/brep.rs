@@ -993,7 +993,7 @@ fn golden_parameter(
 /// Parameter of the lifted pcurve closest to `point`: a coarse scan then golden-section steps in the best cell, and in the cell at the other end too when a closed pcurve scans best at an end, since both ends are one point
 fn boundary_parameter(surface: &NurbsSurface, curve: &NurbsCurve, point: &Point) -> f64 {
     let (start, end) = curve.domain();
-    let count = (curve.cv_count() * 4).clamp(32, 4096);
+    let count = curve_samples(curve.cv_count()).clamp(32, 4096);
     let step = (end - start) / count as f64;
     let mut best = start;
     let mut error = lifted_distance(surface, curve, point, start);
@@ -1720,6 +1720,24 @@ fn lift_canonical(
     samples.dedup_by(sample_equal);
 }
 
+/// Samples a tessellation starts a curve with: four per control point. A display build stops at DISPLAY_CURVE_SAMPLES, so a
+/// curve a boolean refitted with hundreds of control points starts from as many samples as a plain one and the refinement by
+/// angle and chord adds what its shape asks for; the kernel's own tessellation is unchanged.
+fn curve_samples(cv_count: usize) -> usize {
+    #[cfg(feature = "viewer-display")]
+    {
+        (cv_count * 4).min(DISPLAY_CURVE_SAMPLES)
+    }
+    #[cfg(not(feature = "viewer-display"))]
+    {
+        cv_count * 4
+    }
+}
+
+/// The most samples a display build starts a curve with.
+#[cfg(feature = "viewer-display")]
+const DISPLAY_CURVE_SAMPLES: usize = 128;
+
 /// Phase 3: fresh samples of a pcurve nobody has sampled yet, its ends on the edge's vertices, refined to the face's angle and chord; empty when the surface cannot be evaluated
 fn fresh_samples(
     srf: &NurbsSurface,
@@ -1732,7 +1750,7 @@ fn fresh_samples(
     let count = if crv.degree() <= 1 && !crv.is_rational() && is_planar_patch(srf) {
         crv.cv_count()
     } else {
-        (crv.cv_count() * 4)
+        curve_samples(crv.cv_count())
             .max((360.0 / angle.max(0.1)).ceil() as usize)
             .min(4096)
             .saturating_add(1)
@@ -1749,7 +1767,7 @@ fn fresh_samples(
             parameters.push(crv.greville_abcissa(k));
         }
     } else {
-        let count = (crv.cv_count() * 4)
+        let count = curve_samples(crv.cv_count())
             .max((360.0 / angle.max(0.1)).ceil() as usize)
             .min(4096);
         (points, parameters) = crv.divide_by_count(count, true);
@@ -2172,11 +2190,11 @@ fn strip_steps(srf: &NurbsSurface, crv: &NurbsCurve) -> usize {
     let mut steps = 0;
 
     if crv.degree() > 1 {
-        steps = crv.cv_count() * 4;
+        steps = curve_samples(crv.cv_count());
     }
 
     if srf.degree(0) > 1 {
-        steps = steps.max(srf.cv_count(0) * 4);
+        steps = steps.max(curve_samples(srf.cv_count(0)));
     }
 
     steps
@@ -4101,10 +4119,8 @@ impl BRep {
             return None;
         }
         let meshes = self.face_meshes_q(Some(quality));
-        (!crate::display_budget::failed()
-            && meshes.len() == self.m_faces.len()
-            && meshes.iter().all(|mesh| !mesh.face.is_empty()))
-        .then_some(meshes)
+        // a face the tessellator cannot fill stays empty, as it does without a budget; only running out of the budget fails
+        (!crate::display_budget::failed() && meshes.len() == self.m_faces.len()).then_some(meshes)
     }
 
     /// As face_meshes with a tessellation-quality override (max_angle_deg, chord_factor) when given
