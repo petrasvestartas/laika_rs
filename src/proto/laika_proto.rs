@@ -348,17 +348,81 @@ pub struct BRepRef {
     #[prost(enumeration = "BRepOrientation", tag = "2")]
     pub orientation: i32,
 }
-/// BRep_TVertex
+/// Geom_Curve kept as its kind in its true parameter t over \[t0, t1\], with e(t) = cos t x + sin t y:
+/// line origin + t x; circle origin + radius e(t); ellipse origin + radius cos t x + minor sin t y;
+/// parabola origin + t t / (4 radius) x + t y; hyperbola origin + radius cosh t x + minor sinh t y.
+/// A NURBS curve is in nurbs alone. A pcurve lies in the plane (u, v, 0) of its surface's parameters.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct BRepCurve {
+    #[prost(enumeration = "BRepCurveKind", tag = "1")]
+    pub kind: i32,
+    #[prost(message, optional, tag = "2")]
+    pub nurbs: ::core::option::Option<NurbsCurve>,
+    #[prost(message, optional, tag = "3")]
+    pub origin: ::core::option::Option<Point>,
+    #[prost(message, optional, tag = "4")]
+    pub x: ::core::option::Option<Vector>,
+    #[prost(message, optional, tag = "5")]
+    pub y: ::core::option::Option<Vector>,
+    #[prost(double, tag = "6")]
+    pub radius: f64,
+    #[prost(double, tag = "7")]
+    pub minor: f64,
+    #[prost(double, tag = "8")]
+    pub t0: f64,
+    #[prost(double, tag = "9")]
+    pub t1: f64,
+}
+/// Geom_Surface kept as its kind in its true parameters over \[u0, u1\] x \[v0, v1\], with e(u) = cos u x + sin u y:
+/// plane origin + u x + v y; cylinder origin + radius e(u) + v z; cone origin + (radius + v sin minor) e(u) + v cos minor z;
+/// sphere origin + radius cos v e(u) + radius sin v z; torus origin + (radius + minor cos v) e(u) + minor sin v z;
+/// revolution the profile turned about the axis z through origin by u; extrusion the profile moved by v along z.
+/// A NURBS surface is in nurbs alone.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct BRepSurface {
+    #[prost(enumeration = "BRepSurfaceKind", tag = "1")]
+    pub kind: i32,
+    #[prost(message, optional, tag = "2")]
+    pub nurbs: ::core::option::Option<NurbsSurface>,
+    #[prost(message, optional, tag = "3")]
+    pub origin: ::core::option::Option<Point>,
+    #[prost(message, optional, tag = "4")]
+    pub x: ::core::option::Option<Vector>,
+    #[prost(message, optional, tag = "5")]
+    pub y: ::core::option::Option<Vector>,
+    #[prost(message, optional, tag = "6")]
+    pub z: ::core::option::Option<Vector>,
+    #[prost(double, tag = "7")]
+    pub radius: f64,
+    #[prost(double, tag = "8")]
+    pub minor: f64,
+    #[prost(double, tag = "9")]
+    pub u0: f64,
+    #[prost(double, tag = "10")]
+    pub u1: f64,
+    #[prost(double, tag = "11")]
+    pub v0: f64,
+    #[prost(double, tag = "12")]
+    pub v1: f64,
+    #[prost(message, optional, tag = "13")]
+    pub profile: ::core::option::Option<BRepCurve>,
+}
+/// BRep_TVertex: guid and attributes_json (a JSON object) give it an identity of its own.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepVertex {
     #[prost(message, optional, tag = "1")]
     pub point: ::core::option::Option<Point>,
     #[prost(double, tag = "2")]
     pub tolerance: f64,
+    #[prost(string, tag = "3")]
+    pub guid: ::prost::alloc::string::String,
+    #[prost(string, tag = "4")]
+    pub attributes_json: ::prost::alloc::string::String,
 }
 /// BRep_CurveOnSurface / BRep_CurveOnClosedSurface: curve_2d_index_2 is the pcurve of the
-/// REVERSED use of the edge on a closed surface (seam); -1 otherwise.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+/// REVERSED use of the edge on a closed surface (seam); -1 otherwise. range and range_2 (two
+/// values, or none for the whole pcurve) are the parts of the pcurves in use.
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepCurveOnSurface {
     #[prost(int32, tag = "1")]
     pub surface_index: i32,
@@ -366,8 +430,13 @@ pub struct BRepCurveOnSurface {
     pub curve_2d_index: i32,
     #[prost(int32, tag = "3")]
     pub curve_2d_index_2: i32,
+    #[prost(double, repeated, tag = "4")]
+    pub range: ::prost::alloc::vec::Vec<f64>,
+    #[prost(double, repeated, tag = "5")]
+    pub range_2: ::prost::alloc::vec::Vec<f64>,
 }
-/// BRep_TEdge: curve_3d_index is -1 for a degenerated edge (pole/apex).
+/// BRep_TEdge: curve_3d_index is -1 for a degenerated edge (pole/apex); range (two values, or
+/// none for the whole curve) is the part of the 3D curve the edge runs over.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepEdge {
     #[prost(int32, tag = "1")]
@@ -382,6 +451,12 @@ pub struct BRepEdge {
     pub degenerated: bool,
     #[prost(message, repeated, tag = "6")]
     pub pcurves: ::prost::alloc::vec::Vec<BRepCurveOnSurface>,
+    #[prost(double, repeated, tag = "7")]
+    pub range: ::prost::alloc::vec::Vec<f64>,
+    #[prost(string, tag = "8")]
+    pub guid: ::prost::alloc::string::String,
+    #[prost(string, tag = "9")]
+    pub attributes_json: ::prost::alloc::string::String,
 }
 /// TopoDS_TWire
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -400,6 +475,10 @@ pub struct BRepFace {
     pub tolerance: f64,
     #[prost(message, optional, tag = "4")]
     pub facecolor: ::core::option::Option<Color>,
+    #[prost(string, tag = "5")]
+    pub guid: ::prost::alloc::string::String,
+    #[prost(string, tag = "6")]
+    pub attributes_json: ::prost::alloc::string::String,
 }
 /// TopoDS_TShell
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -413,7 +492,22 @@ pub struct BRepSolid {
     #[prost(message, repeated, tag = "1")]
     pub shells: ::prost::alloc::vec::Vec<BRepRef>,
 }
-/// TopoDS_Compound: the free shapes are those no parent references.
+/// The exact geometry of a BRep whose top-level pools hold it as NURBS: its surfaces and curves
+/// as their kinds and its edges (identity left at the top level) with their ranges; the
+/// vertex, wire, face, shell and solid tables are the top level's.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct BRepExact {
+    #[prost(message, repeated, tag = "1")]
+    pub curves_2d: ::prost::alloc::vec::Vec<BRepCurve>,
+    #[prost(message, repeated, tag = "2")]
+    pub curves_3d: ::prost::alloc::vec::Vec<BRepCurve>,
+    #[prost(message, repeated, tag = "3")]
+    pub surfaces: ::prost::alloc::vec::Vec<BRepSurface>,
+    #[prost(message, repeated, tag = "4")]
+    pub edges: ::prost::alloc::vec::Vec<BRepEdge>,
+}
+/// TopoDS_Compound: the free shapes are those no parent references. The pools hold NURBS, which
+/// every reader takes; exact, when present, holds the same BRep with analytic geometry.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRep {
     #[prost(string, tag = "1")]
@@ -448,6 +542,11 @@ pub struct BRep {
     /// Whether a viewer keeps it from being moved or edited. Written only when true.
     #[prost(bool, optional, tag = "16")]
     pub is_locked: ::core::option::Option<bool>,
+    /// Length unit of the coordinates, such as "mm"; empty when unknown.
+    #[prost(string, tag = "17")]
+    pub units: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "18")]
+    pub exact: ::core::option::Option<BRepExact>,
 }
 /// TopAbs_Orientation: carried by the parent -> child reference, never by the shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
@@ -478,6 +577,90 @@ impl BRepOrientation {
             "ORIENTATION_REVERSED" => Some(Self::OrientationReversed),
             "ORIENTATION_INTERNAL" => Some(Self::OrientationInternal),
             "ORIENTATION_EXTERNAL" => Some(Self::OrientationExternal),
+            _ => None,
+        }
+    }
+}
+/// Geom_Curve kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum BRepCurveKind {
+    CurveNurbs = 0,
+    CurveLine = 1,
+    CurveCircle = 2,
+    CurveEllipse = 3,
+    CurveParabola = 4,
+    CurveHyperbola = 5,
+}
+impl BRepCurveKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::CurveNurbs => "CURVE_NURBS",
+            Self::CurveLine => "CURVE_LINE",
+            Self::CurveCircle => "CURVE_CIRCLE",
+            Self::CurveEllipse => "CURVE_ELLIPSE",
+            Self::CurveParabola => "CURVE_PARABOLA",
+            Self::CurveHyperbola => "CURVE_HYPERBOLA",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "CURVE_NURBS" => Some(Self::CurveNurbs),
+            "CURVE_LINE" => Some(Self::CurveLine),
+            "CURVE_CIRCLE" => Some(Self::CurveCircle),
+            "CURVE_ELLIPSE" => Some(Self::CurveEllipse),
+            "CURVE_PARABOLA" => Some(Self::CurveParabola),
+            "CURVE_HYPERBOLA" => Some(Self::CurveHyperbola),
+            _ => None,
+        }
+    }
+}
+/// Geom_Surface kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum BRepSurfaceKind {
+    SurfaceNurbs = 0,
+    SurfacePlane = 1,
+    SurfaceCylinder = 2,
+    SurfaceCone = 3,
+    SurfaceSphere = 4,
+    SurfaceTorus = 5,
+    SurfaceRevolution = 6,
+    SurfaceExtrusion = 7,
+}
+impl BRepSurfaceKind {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::SurfaceNurbs => "SURFACE_NURBS",
+            Self::SurfacePlane => "SURFACE_PLANE",
+            Self::SurfaceCylinder => "SURFACE_CYLINDER",
+            Self::SurfaceCone => "SURFACE_CONE",
+            Self::SurfaceSphere => "SURFACE_SPHERE",
+            Self::SurfaceTorus => "SURFACE_TORUS",
+            Self::SurfaceRevolution => "SURFACE_REVOLUTION",
+            Self::SurfaceExtrusion => "SURFACE_EXTRUSION",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "SURFACE_NURBS" => Some(Self::SurfaceNurbs),
+            "SURFACE_PLANE" => Some(Self::SurfacePlane),
+            "SURFACE_CYLINDER" => Some(Self::SurfaceCylinder),
+            "SURFACE_CONE" => Some(Self::SurfaceCone),
+            "SURFACE_SPHERE" => Some(Self::SurfaceSphere),
+            "SURFACE_TORUS" => Some(Self::SurfaceTorus),
+            "SURFACE_REVOLUTION" => Some(Self::SurfaceRevolution),
+            "SURFACE_EXTRUSION" => Some(Self::SurfaceExtrusion),
             _ => None,
         }
     }

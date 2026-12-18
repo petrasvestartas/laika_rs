@@ -140,8 +140,10 @@ impl BRepRef {
 /// BRep_TVertex
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRepVertex {
-    pub point: Point,   // Position.
-    pub tolerance: f64, // Vertex tolerance.
+    pub point: Point,            // Position.
+    pub tolerance: f64,          // Vertex tolerance.
+    pub guid: String,            // Identity of its own, empty when none.
+    pub attributes_json: String, // User attributes as a JSON object, empty when none.
 }
 
 /// BRep_CurveOnSurface: curve_2d_index_2 is the pcurve of the REVERSED use on a closed surface (seam), -1 otherwise; pcurves run in the edge's own direction
@@ -161,6 +163,8 @@ pub struct BRepEdge {
     pub tolerance: f64,                   // Edge tolerance.
     pub degenerated: bool,                // True for a pole or apex edge.
     pub pcurves: Vec<BRepCurveOnSurface>, // One per surface.
+    pub guid: String,                     // Identity of its own, empty when none.
+    pub attributes_json: String,          // User attributes as a JSON object, empty when none.
 }
 
 /// TopoDS_TWire
@@ -176,6 +180,8 @@ pub struct BRepFace {
     pub wires: Vec<BRepRef>,      // Outer wire first, then holes.
     pub tolerance: f64,           // Face tolerance.
     pub facecolor: Option<Color>, // Display color, None when unset.
+    pub guid: String,             // Identity of its own, empty when none.
+    pub attributes_json: String,  // User attributes as a JSON object, empty when none.
 }
 
 /// TopoDS_TShell
@@ -2989,19 +2995,31 @@ struct PCurveJson {
 
 #[derive(Serialize, Deserialize)]
 struct EdgeJson {
-    curve_3d_index: i32,      // 3D curve.
-    degenerated: bool,        // Pole or apex edge.
-    end_vertex: i32,          // End vertex.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
+    attributes_json: String, // User attributes when set.
+    curve_3d_index: i32, // 3D curve.
+    degenerated: bool,   // Pole or apex edge.
+    end_vertex: i32,     // End vertex.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
+    guid: String, // Identity when set.
     pcurves: Vec<PCurveJson>, // Pcurve records.
-    start_vertex: i32,        // Start vertex.
-    tolerance: f64,           // Edge tolerance.
+    start_vertex: i32,   // Start vertex.
+    tolerance: f64,      // Edge tolerance.
 }
 
 #[derive(Serialize, Deserialize)]
 struct FaceJson {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
+    attributes_json: String, // User attributes when set.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(default)]
     facecolor: Option<Color>, // Display color when set.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
+    guid: String, // Identity when set.
     surface_index: i32,  // Underlying surface.
     tolerance: f64,      // Face tolerance.
     wires: Vec<RefJson>, // Outer wire first, then holes.
@@ -3019,6 +3037,12 @@ struct SolidJson {
 
 #[derive(Serialize, Deserialize)]
 struct VertexJson {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
+    attributes_json: String, // User attributes when set.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    #[serde(default)]
+    guid: String, // Identity when set.
     point: [f64; 3], // Position.
     tolerance: f64,  // Vertex tolerance.
 }
@@ -3053,15 +3077,15 @@ fn refs_from_proto(refs: &[crate::proto::BRepRef]) -> Vec<BRepRef> {
     out
 }
 
-/// Proto message of an edge
-fn edge_to_proto(e: &BRepEdge) -> crate::proto::BRepEdge {
+/// Proto message of an edge, its guid and attributes with identity
+fn edge_to_proto(e: &BRepEdge, identity: bool) -> crate::proto::BRepEdge {
     let mut p = crate::proto::BRepEdge {
         curve_3d_index: e.curve_3d_index,
         start_vertex: e.start_vertex,
         end_vertex: e.end_vertex,
         tolerance: e.tolerance,
         degenerated: e.degenerated,
-        pcurves: Vec::new(),
+        ..Default::default()
     };
 
     for pc in &e.pcurves {
@@ -3069,14 +3093,20 @@ fn edge_to_proto(e: &BRepEdge) -> crate::proto::BRepEdge {
             surface_index: pc.surface_index,
             curve_2d_index: pc.curve_2d_index,
             curve_2d_index_2: pc.curve_2d_index_2,
+            ..Default::default()
         });
+    }
+
+    if identity {
+        p.guid = e.guid.clone();
+        p.attributes_json = e.attributes_json.clone();
     }
 
     p
 }
 
-/// Edge of a proto message
-fn edge_from_proto(e: &crate::proto::BRepEdge) -> BRepEdge {
+/// Edge of a proto message, its guid and attributes from `identity`
+fn edge_from_proto(e: &crate::proto::BRepEdge, identity: &crate::proto::BRepEdge) -> BRepEdge {
     let mut be = BRepEdge {
         curve_3d_index: e.curve_3d_index,
         start_vertex: e.start_vertex,
@@ -3084,6 +3114,8 @@ fn edge_from_proto(e: &crate::proto::BRepEdge) -> BRepEdge {
         tolerance: e.tolerance,
         degenerated: e.degenerated,
         pcurves: Vec::new(),
+        guid: identity.guid.clone(),
+        attributes_json: identity.attributes_json.clone(),
     };
 
     for pc in &e.pcurves {
@@ -3104,6 +3136,8 @@ fn face_to_proto(f: &BRepFace) -> crate::proto::BRepFace {
         wires: refs_to_proto(&f.wires),
         tolerance: f.tolerance,
         facecolor: None,
+        guid: f.guid.clone(),
+        attributes_json: f.attributes_json.clone(),
     };
 
     if let Some(fc) = &f.facecolor {
@@ -3120,6 +3154,8 @@ fn face_from_proto(f: &crate::proto::BRepFace) -> BRepFace {
         wires: refs_from_proto(&f.wires),
         tolerance: f.tolerance,
         facecolor: None,
+        guid: f.guid.clone(),
+        attributes_json: f.attributes_json.clone(),
     };
 
     if let Some(fc) = &f.facecolor {
@@ -3127,6 +3163,302 @@ fn face_from_proto(f: &crate::proto::BRepFace) -> BRepFace {
     }
 
     bf
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Distance
+// ═══════════════════════════════════════════════════════════════════════════
+const SAMPLES: usize = 32; // Segments a pcurve is cut into for the inside test.
+const STEPS: usize = 100; // Alternating projections at most.
+const NEWTON: usize = 50; // Newton steps of a foot at most.
+
+/// The boundary of a face in its surface's parameters: every pcurve of its wires as a chain of points, and their box [u0, u1, v0, v1]
+struct Trim {
+    chains: Vec<Vec<Point>>, // One per edge use.
+    bounds: [f64; 4],        // Parameter box of the chains.
+}
+
+/// The pcurve an edge use runs over on a face, None when the edge has none there
+fn use_pcurve(b: &BRep, face_index: usize, edge_use: &BRepRef) -> Option<NurbsCurve> {
+    let index = b.pcurve_index(edge_use.index as usize, face_index, edge_use.orientation);
+
+    if index < 0 {
+        return None;
+    }
+
+    Some(b.m_curves_2d[index as usize].clone())
+}
+
+/// The trim of every face, in face order
+fn face_trims(b: &BRep) -> Vec<Trim> {
+    let mut trims = Vec::new();
+
+    for f in 0..b.face_count() {
+        let mut trim = Trim {
+            chains: Vec::new(),
+            bounds: [
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ],
+        };
+
+        for wire in &b.m_faces[f].wires {
+            for edge_use in b.wire_edges(wire) {
+                let Some(pcurve) = use_pcurve(b, f, &edge_use) else {
+                    continue;
+                };
+
+                let domain = pcurve.domain();
+                let mut chain = Vec::new();
+
+                for i in 0..=SAMPLES {
+                    let uv = pcurve
+                        .point_at(domain.0 + (domain.1 - domain.0) * i as f64 / SAMPLES as f64);
+                    trim.bounds = [
+                        trim.bounds[0].min(uv[0]),
+                        trim.bounds[1].max(uv[0]),
+                        trim.bounds[2].min(uv[1]),
+                        trim.bounds[3].max(uv[1]),
+                    ];
+                    chain.push(uv);
+                }
+
+                trim.chains.push(chain);
+            }
+        }
+
+        trims.push(trim);
+    }
+
+    trims
+}
+
+/// Whether (u, v) lies inside a trim: a ray along +u crosses its chains an odd number of times
+fn inside(trim: &Trim, u: f64, v: f64) -> bool {
+    if u < trim.bounds[0] || u > trim.bounds[1] || v < trim.bounds[2] || v > trim.bounds[3] {
+        return false;
+    }
+
+    let mut odd = false;
+
+    for chain in &trim.chains {
+        for i in 1..chain.len() {
+            let a = &chain[i - 1];
+            let b = &chain[i];
+
+            if (a[1] > v) == (b[1] > v) {
+                continue;
+            }
+
+            if a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) > u {
+                odd = !odd;
+            }
+        }
+    }
+
+    odd
+}
+
+/// Parameters near the foot of a point on a face, from the corners of the face mesh polygon nearest to it; None without parameters on the mesh
+fn uv_seed(mesh: &mut Mesh, point: &Point) -> Option<(f64, f64)> {
+    let hit = Closest::mesh_point(mesh, point);
+    let keys = mesh.face_vertices(hit.1)?.clone();
+    let mut weights = 0.0;
+    let mut u = 0.0;
+    let mut v = 0.0;
+
+    for key in keys {
+        let ku = mesh.vertex_attribute(key, "u")?;
+        let kv = mesh.vertex_attribute(key, "v")?;
+        let gap = mesh.vertex_point(key)?.distance(&hit.0, None);
+
+        if gap < 1e-12 {
+            return Some((ku, kv));
+        }
+
+        weights += 1.0 / gap;
+        u += ku / gap;
+        v += kv / gap;
+    }
+
+    Some((u / weights, v / weights))
+}
+
+/// Distance of a surface point from a point, infinite where the surface has none
+fn surface_gap(surface: &NurbsSurface, u: f64, v: f64, point: &Point) -> f64 {
+    match surface.point_at(u, v) {
+        Some(p) => p.distance(point, None),
+        None => f64::INFINITY,
+    }
+}
+
+/// Parameters of the foot of a point on a surface: damped Newton on the squared distance from (u, v), within the domain
+fn surface_foot(surface: &NurbsSurface, point: &Point, mut u: f64, mut v: f64) -> (f64, f64) {
+    let range_u = surface.domain(0).unwrap_or((0.0, 1.0));
+    let range_v = surface.domain(1).unwrap_or((0.0, 1.0));
+
+    for _ in 0..NEWTON {
+        let d = surface.evaluate(u, v, 2);
+        let Some(foot) = surface.point_at(u, v) else {
+            break;
+        };
+
+        if d.len() < 6 {
+            break;
+        }
+
+        let r = foot - point.clone();
+        let gu = r.dot(&d[3]);
+        let gv = r.dot(&d[1]);
+        let mut huu = d[3].dot(&d[3]) + r.dot(&d[5]);
+        let mut huv = d[3].dot(&d[1]) + r.dot(&d[4]);
+        let mut hvv = d[1].dot(&d[1]) + r.dot(&d[2]);
+
+        if huu <= 0.0 || hvv <= 0.0 || huu * hvv <= huv * huv {
+            huu = d[3].dot(&d[3]);
+            huv = d[3].dot(&d[1]);
+            hvv = d[1].dot(&d[1]);
+        }
+
+        let damping = 1e-12 * (huu + hvv) + 1e-300;
+        huu += damping;
+        hvv += damping;
+        let det = huu * hvv - huv * huv;
+        let mut du = (hvv * gu - huv * gv) / det;
+        let mut dv = (huu * gv - huv * gu) / det;
+        let gap = r.magnitude();
+        let mut nu = u;
+        let mut nv = v;
+
+        for _ in 0..NEWTON {
+            nu = (u - du).clamp(range_u.0, range_u.1);
+            nv = (v - dv).clamp(range_v.0, range_v.1);
+
+            if surface_gap(surface, nu, nv, point) <= gap {
+                break;
+            }
+
+            du *= 0.5;
+            dv *= 0.5;
+        }
+
+        let done = (nu - u).abs() + (nv - v).abs() <= 1e-15 * (1.0 + u.abs() + v.abs());
+        u = nu;
+        v = nv;
+
+        if done {
+            break;
+        }
+    }
+
+    (u, v)
+}
+
+/// Closest point of a BRep to a point: the foot on a face's surface where it lies inside the face, else the nearest point of an edge or vertex
+fn closest_point(b: &BRep, trims: &[Trim], meshes: &mut [Mesh], point: &Point) -> Point {
+    let mut best = point.clone();
+    let mut gap = f64::INFINITY;
+
+    for f in 0..b.face_count() {
+        let surface = &b.m_surfaces[b.m_faces[f].surface_index as usize];
+        let seed = match uv_seed(&mut meshes[f], point) {
+            Some(uv) => uv,
+            None => {
+                let hit = Closest::surface_point(surface, point, 0.0, 0.0, 0.0, 0.0);
+                (hit.0, hit.1)
+            }
+        };
+        let (u, v) = surface_foot(surface, point, seed.0, seed.1);
+
+        if !inside(&trims[f], u, v) {
+            continue;
+        }
+
+        let Some(foot) = surface.point_at(u, v) else {
+            continue;
+        };
+
+        if foot.distance(point, None) < gap {
+            gap = foot.distance(point, None);
+            best = foot;
+        }
+    }
+
+    for e in 0..b.edge_count() {
+        if b.m_edges[e].degenerated {
+            continue;
+        }
+
+        let curve = &b.m_curves_3d[b.m_edges[e].curve_3d_index as usize];
+        let (t, _) = Closest::curve_point(curve, point, 0.0, 0.0);
+        let foot = curve.point_at(t);
+
+        if foot.distance(point, None) < gap {
+            gap = foot.distance(point, None);
+            best = foot;
+        }
+    }
+
+    for v in &b.m_vertices {
+        if v.point.distance(point, None) < gap {
+            gap = v.point.distance(point, None);
+            best = v.point.clone();
+        }
+    }
+
+    best
+}
+
+/// The nearest pair among every vertex of either mesh and its closest point on the other
+fn nearest_samples(mesh_a: &mut Mesh, mesh_b: &mut Mesh) -> (Point, Point) {
+    let points_a = mesh_a.to_vertices_and_faces().0;
+    let points_b = mesh_b.to_vertices_and_faces().0;
+    let mut best = (Point::new(0.0, 0.0, 0.0), Point::new(0.0, 0.0, 0.0));
+    let mut gap = f64::INFINITY;
+
+    for p in &points_a {
+        let hit = Closest::mesh_point(mesh_b, p);
+
+        if hit.2 < gap {
+            best = (p.clone(), hit.0);
+            gap = hit.2;
+        }
+    }
+
+    for p in &points_b {
+        let hit = Closest::mesh_point(mesh_a, p);
+
+        if hit.2 < gap {
+            best = (hit.0, p.clone());
+            gap = hit.2;
+        }
+    }
+
+    best
+}
+
+/// Winding number of a closed mesh about a point: the signed solid angles of its triangles over 4 pi
+fn winding(mesh: &Mesh, point: &Point) -> f64 {
+    let data = mesh.to_vertices_and_faces();
+    let mut angle = 0.0;
+
+    for face in &data.1 {
+        for i in 2..face.len() {
+            let a = data.0[face[0]].clone() - point.clone();
+            let b = data.0[face[i - 1]].clone() - point.clone();
+            let c = data.0[face[i]].clone() - point.clone();
+            let la = a.magnitude();
+            let lb = b.magnitude();
+            let lc = c.magnitude();
+            angle += 2.0
+                * a.dot(&b.cross(&c))
+                    .atan2(la * lb * lc + a.dot(&b) * lc + a.dot(&c) * lb + b.dot(&c) * la);
+        }
+    }
+
+    angle / (4.0 * PI)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3141,15 +3473,16 @@ pub struct BRep {
     pub is_locked: bool,               // Whether a viewer keeps it from moving.
     pub width: f64,                    // Display width.
     pub surfacecolor: Color,           // Display color of the faces.
+    pub units: String, // Length unit of the coordinates, such as "mm", empty when unknown.
     pub m_surfaces: Vec<NurbsSurface>, // Surface pool.
-    pub m_curves_3d: Vec<NurbsCurve>,  // 3D edge curve pool.
-    pub m_curves_2d: Vec<NurbsCurve>,  // Pcurve pool.
-    pub m_vertices: Vec<BRepVertex>,   // Vertex table.
-    pub m_edges: Vec<BRepEdge>,        // Edge table.
-    pub m_wires: Vec<BRepWire>,        // Wire table.
-    pub m_faces: Vec<BRepFace>,        // Face table.
-    pub m_shells: Vec<BRepShell>,      // Shell table.
-    pub m_solids: Vec<BRepSolid>,      // Solid table.
+    pub m_curves_3d: Vec<NurbsCurve>, // 3D edge curve pool.
+    pub m_curves_2d: Vec<NurbsCurve>, // Pcurve pool.
+    pub m_vertices: Vec<BRepVertex>, // Vertex table.
+    pub m_edges: Vec<BRepEdge>, // Edge table.
+    pub m_wires: Vec<BRepWire>, // Wire table.
+    pub m_faces: Vec<BRepFace>, // Face table.
+    pub m_shells: Vec<BRepShell>, // Shell table.
+    pub m_solids: Vec<BRepSolid>, // Solid table.
 }
 
 impl Default for BRep {
@@ -3171,6 +3504,7 @@ impl BRep {
             is_locked: false,
             width: 1.0,
             surfacecolor: Color::lightgrey(),
+            units: String::new(),
             m_surfaces: Vec::new(),
             m_curves_3d: Vec::new(),
             m_curves_2d: Vec::new(),
@@ -3896,6 +4230,57 @@ impl BRep {
         self.mesh().volume()
     }
 
+    /// Minimum distance to another BRep and the closest point on each: 0 where they touch, cross or one solid holds the other.
+    pub fn distance_to_brep(&self, other: &BRep, tolerance: f64) -> (f64, Point, Point) {
+        let mut mesh_a = self.mesh();
+        let mut mesh_b = other.mesh();
+        let mut meshes_a = self.face_meshes();
+        let mut meshes_b = other.face_meshes();
+        let trims_a = face_trims(self);
+        let trims_b = face_trims(other);
+        let seed = nearest_samples(&mut mesh_a, &mut mesh_b);
+        let mut a = closest_point(self, &trims_a, &mut meshes_a, &seed.0);
+        let mut b = closest_point(other, &trims_b, &mut meshes_b, &a);
+        let mut gap = a.distance(&b, None);
+
+        for _ in 0..STEPS {
+            if gap <= tolerance {
+                break;
+            }
+
+            let next_a = closest_point(self, &trims_a, &mut meshes_a, &b);
+            let next_b = closest_point(other, &trims_b, &mut meshes_b, &next_a);
+            let next_gap = next_a.distance(&next_b, None);
+
+            if next_gap >= gap {
+                break;
+            }
+
+            let done = gap - next_gap <= 0.01 * tolerance;
+            a = next_a;
+            b = next_b;
+            gap = next_gap;
+
+            if done {
+                break;
+            }
+        }
+
+        if gap <= tolerance {
+            return (0.0, a, b);
+        }
+
+        if other.is_solid() && winding(&mesh_b, &a).abs() > 0.5 {
+            return (0.0, a.clone(), a);
+        }
+
+        if self.is_solid() && winding(&mesh_a, &b).abs() > 0.5 {
+            return (0.0, b.clone(), b);
+        }
+
+        (gap, a, b)
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Building
     // ═══════════════════════════════════════════════════════════════════════════
@@ -3925,6 +4310,8 @@ impl BRep {
         self.m_vertices.push(BRepVertex {
             point: pt.clone(),
             tolerance,
+            guid: String::new(),
+            attributes_json: String::new(),
         });
 
         self.m_vertices.len() - 1
@@ -3939,6 +4326,8 @@ impl BRep {
             tolerance: 0.0,
             degenerated: curve_3d_index < 0,
             pcurves: Vec::new(),
+            guid: String::new(),
+            attributes_json: String::new(),
         });
 
         self.m_edges.len() - 1
@@ -3983,6 +4372,8 @@ impl BRep {
             wires: wires.to_vec(),
             tolerance,
             facecolor: None,
+            guid: String::new(),
+            attributes_json: String::new(),
         });
 
         self.m_faces.len() - 1
@@ -4423,6 +4814,7 @@ impl BRep {
             is_visible: (!self.is_visible).then_some(false),
             is_locked: self.is_locked.then_some(true),
             width: self.width,
+            units: self.units.clone(),
             ..Default::default()
         };
 
@@ -4447,11 +4839,13 @@ impl BRep {
                     ..Default::default()
                 }),
                 tolerance: v.tolerance,
+                guid: v.guid.clone(),
+                attributes_json: v.attributes_json.clone(),
             });
         }
 
         for e in &self.m_edges {
-            proto.edges.push(edge_to_proto(e));
+            proto.edges.push(edge_to_proto(e, true));
         }
 
         for w in &self.m_wires {
@@ -4493,6 +4887,7 @@ impl BRep {
         b.is_visible = proto.is_visible.unwrap_or(true);
         b.is_locked = proto.is_locked.unwrap_or(false);
         b.width = proto.width;
+        b.units = proto.units.clone();
 
         for c in proto.curves_2d {
             b.m_curves_2d.push(NurbsCurve::from_proto(c));
@@ -4514,11 +4909,13 @@ impl BRep {
             b.m_vertices.push(BRepVertex {
                 point,
                 tolerance: v.tolerance,
+                guid: v.guid.clone(),
+                attributes_json: v.attributes_json.clone(),
             });
         }
 
         for e in &proto.edges {
-            b.m_edges.push(edge_from_proto(e));
+            b.m_edges.push(edge_from_proto(e, e));
         }
 
         for w in &proto.wires {
@@ -4607,13 +5004,14 @@ impl BRep {
 // Operators
 // ═══════════════════════════════════════════════════════════════════════════
 impl PartialEq for BRep {
-    /// Compare name, width, color and table sizes; guid ignored.
+    /// Compare name, width, color, units and table sizes; guid ignored.
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
             && self.is_visible == other.is_visible
             && self.is_locked == other.is_locked
             && self.width == other.width
             && self.surfacecolor == other.surfacecolor
+            && self.units == other.units
             && self.m_surfaces.len() == other.m_surfaces.len()
             && self.m_vertices.len() == other.m_vertices.len()
             && self.m_edges.len() == other.m_edges.len()
@@ -4656,9 +5054,11 @@ impl Serialize for BRep {
             }
 
             edges.push(EdgeJson {
+                attributes_json: e.attributes_json.clone(),
                 curve_3d_index: e.curve_3d_index,
                 degenerated: e.degenerated,
                 end_vertex: e.end_vertex,
+                guid: e.guid.clone(),
                 pcurves,
                 start_vertex: e.start_vertex,
                 tolerance: e.tolerance,
@@ -4670,7 +5070,9 @@ impl Serialize for BRep {
 
         for f in &self.m_faces {
             faces.push(FaceJson {
+                attributes_json: f.attributes_json.clone(),
                 facecolor: f.facecolor.clone(),
+                guid: f.guid.clone(),
                 surface_index: f.surface_index,
                 tolerance: f.tolerance,
                 wires: refs_to_json(&f.wires),
@@ -4703,10 +5105,17 @@ impl Serialize for BRep {
         map.serialize_entry("surfacecolor", &self.surfacecolor)?;
         map.serialize_entry("surfaces", &self.m_surfaces)?;
         map.serialize_entry("type", "BRep")?;
+
+        if !self.units.is_empty() {
+            map.serialize_entry("units", &self.units)?;
+        }
+
         let mut vertices: Vec<VertexJson> = Vec::new();
 
         for v in &self.m_vertices {
             vertices.push(VertexJson {
+                attributes_json: v.attributes_json.clone(),
+                guid: v.guid.clone(),
                 point: [v.point[0], v.point[1], v.point[2]],
                 tolerance: v.tolerance,
             });
@@ -4747,6 +5156,8 @@ impl<'de> Deserialize<'de> for BRep {
             width: Option<f64>,
             #[serde(default)]
             surfacecolor: Option<Color>,
+            #[serde(default)]
+            units: String,
             #[serde(default)]
             curves_2d: Vec<NurbsCurve>,
             #[serde(default)]
@@ -4789,6 +5200,7 @@ impl<'de> Deserialize<'de> for BRep {
             b.surfacecolor = c;
         }
 
+        b.units = data.units;
         b.m_curves_2d = data.curves_2d;
         b.m_curves_3d = data.curves_3d;
         b.m_surfaces = data.surfaces;
@@ -4797,6 +5209,8 @@ impl<'de> Deserialize<'de> for BRep {
             b.m_vertices.push(BRepVertex {
                 point: Point::new(v.point[0], v.point[1], v.point[2]),
                 tolerance: v.tolerance,
+                guid: v.guid.clone(),
+                attributes_json: v.attributes_json.clone(),
             });
         }
 
@@ -4808,6 +5222,8 @@ impl<'de> Deserialize<'de> for BRep {
                 tolerance: e.tolerance,
                 degenerated: e.degenerated,
                 pcurves: Vec::new(),
+                guid: e.guid.clone(),
+                attributes_json: e.attributes_json.clone(),
             };
 
             for pc in &e.pcurves {
@@ -4833,6 +5249,8 @@ impl<'de> Deserialize<'de> for BRep {
                 wires: refs_from_json(&f.wires),
                 tolerance: f.tolerance,
                 facecolor: f.facecolor,
+                guid: f.guid,
+                attributes_json: f.attributes_json,
             });
         }
 

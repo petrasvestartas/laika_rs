@@ -1603,6 +1603,116 @@ pub fn run_brep_protobuf_roundtrip() -> TestResult {
     })
 }
 
+pub fn run_brep_element_identity() -> TestResult {
+    MINI_TEST!("Element Identity", {
+        use crate::BRep;
+
+        let mut b = BRep::create_box(2.0, 2.0, 2.0);
+        b.units = "mm".to_string();
+        b.m_vertices[0].guid = "9ce80834-27a0-4105-9330-4329fced650e".to_string();
+        b.m_edges[1].guid = "1f0b7a52-3c1d-4e8a-9b6f-2d4c5e6f7a8b".to_string();
+        b.m_edges[1].attributes_json = "{\"weld\":true}".to_string();
+        b.m_faces[2].guid = "6a5b4c3d-2e1f-4a0b-8c9d-0e1f2a3b4c5d".to_string();
+        b.m_faces[2].attributes_json = "{\"material\":\"steel\",\"zones\":[1,3]}".to_string();
+
+        let from_json = BRep::file_json_loads(&b.file_json_dumps());
+        let from_proto = BRep::pb_loads(&b.pb_dumps()).unwrap();
+
+        MINI_CHECK!(from_json == b);
+        MINI_CHECK!(from_json.units == "mm");
+        MINI_CHECK!(from_json.m_vertices[0].guid == b.m_vertices[0].guid);
+        MINI_CHECK!(from_json.m_edges[1].guid == b.m_edges[1].guid);
+        MINI_CHECK!(from_json.m_edges[1].attributes_json == b.m_edges[1].attributes_json);
+        MINI_CHECK!(from_json.m_faces[2].attributes_json == b.m_faces[2].attributes_json);
+        MINI_CHECK!(from_json.m_faces[3].guid.is_empty());
+        MINI_CHECK!(from_proto == b);
+        MINI_CHECK!(from_proto.units == "mm");
+        MINI_CHECK!(from_proto.m_vertices[0].guid == b.m_vertices[0].guid);
+        MINI_CHECK!(from_proto.m_edges[1].guid == b.m_edges[1].guid);
+        MINI_CHECK!(from_proto.m_edges[1].attributes_json == b.m_edges[1].attributes_json);
+        MINI_CHECK!(from_proto.m_faces[2].attributes_json == b.m_faces[2].attributes_json);
+        MINI_CHECK!(from_proto.m_faces[3].guid.is_empty());
+        MINI_CHECK!(BRep::create_box(2.0, 2.0, 2.0) != b);
+    })
+}
+
+pub fn run_brep_protobuf_legacy_file() -> TestResult {
+    MINI_TEST!("Protobuf Legacy File", {
+        use crate::BRep;
+
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/brep_legacy.pb");
+        let loaded = BRep::pb_load(path).unwrap();
+
+        MINI_CHECK!(loaded.name == "legacy_cylinder");
+        MINI_CHECK!(loaded.units.is_empty());
+        MINI_CHECK!(loaded.face_count() == 3);
+        MINI_CHECK!(loaded.edge_count() == 3);
+        MINI_CHECK!(loaded.vertex_count() == 2);
+        MINI_CHECK!(loaded.m_faces[0].guid.is_empty());
+        MINI_CHECK!(loaded.is_solid());
+        MINI_CHECK!((loaded.volume() - PI * 9.0).abs() < 0.5);
+        MINI_CHECK!(BRep::pb_loads(&loaded.pb_dumps()).unwrap() == loaded);
+    })
+}
+
+pub fn run_brep_distance_to_brep() -> TestResult {
+    MINI_TEST!("Distance To Brep", {
+        use crate::BRep;
+        use crate::Point;
+        use crate::Xform;
+
+        let bx = BRep::create_box(2.0, 2.0, 2.0);
+        let far_box = bx.transformed(&Xform::translation(5.0, 0.0, 0.0));
+        let sphere = BRep::create_sphere(1.0).transformed(&Xform::translation(0.0, 0.0, 5.0));
+        let big_sphere = BRep::create_sphere(2.0).transformed(&Xform::translation(3.0, 4.0, 12.0));
+        let cylinder = BRep::create_cylinder(1.0, 4.0);
+        let crossing = BRep::create_cylinder(0.5, 4.0).transformed(
+            &(Xform::translation(-2.0, 3.0, 2.0) * Xform::rotation_y(0.5 * PI, false)),
+        );
+        let torus = BRep::create_torus(3.0, 1.0);
+        let touching = bx.transformed(&Xform::translation(2.0, 0.0, 0.0));
+        let inner = BRep::create_sphere(0.5).transformed(&Xform::translation(0.2, 0.1, 0.0));
+        let legacy = BRep::pb_load(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/brep_legacy.pb"
+        ))
+        .unwrap();
+        let above = BRep::create_sphere(1.0).transformed(&Xform::translation(3.0, 4.0, 6.0));
+
+        let (d0, a0, b0) = bx.distance_to_brep(&far_box, 1e-7);
+        let (d1, a1, b1) = bx.distance_to_brep(&sphere, 1e-7);
+        let (d2, a2, b2) = BRep::create_sphere(1.0).distance_to_brep(&big_sphere, 1e-7);
+        let (d3, a3, b3) = cylinder.distance_to_brep(&crossing, 1e-7);
+        let (d4, _a4, _b4) = BRep::create_sphere(1.0).distance_to_brep(&torus, 1e-7);
+        let (d5, _a5, _b5) = bx.distance_to_brep(&touching, 1e-7);
+        let (d6, _a6, _b6) = inner.distance_to_brep(&bx, 1e-7);
+        let (d7, _a7, _b7) = bx.distance_to_brep(&inner, 1e-7);
+        let (d8, a8, _b8) = legacy.distance_to_brep(&above, 1e-7);
+
+        MINI_CHECK!((d0 - 3.0).abs() < 1e-6);
+        MINI_CHECK!((a0[0] - 1.0).abs() < 1e-6 && (b0[0] - 4.0).abs() < 1e-6);
+        MINI_CHECK!((d1 - 3.0).abs() < 1e-6);
+        MINI_CHECK!(
+            a1.distance(&Point::new(0.0, 0.0, 1.0), None) < 1e-6
+                && b1.distance(&Point::new(0.0, 0.0, 4.0), None) < 1e-6
+        );
+        MINI_CHECK!((d2 - 10.0).abs() < 1e-6);
+        MINI_CHECK!(a2.distance(&Point::new(3.0 / 13.0, 4.0 / 13.0, 12.0 / 13.0), None) < 1e-5);
+        MINI_CHECK!((a2.distance(&b2, None) - d2).abs() < 1e-9);
+        MINI_CHECK!((d3 - 1.5).abs() < 1e-6);
+        MINI_CHECK!(
+            a3.distance(&Point::new(0.0, 1.0, 2.0), None) < 1e-4
+                && b3.distance(&Point::new(0.0, 2.5, 2.0), None) < 1e-4
+        );
+        MINI_CHECK!((d4 - 1.0).abs() < 1e-6);
+        MINI_CHECK!(d5 == 0.0);
+        MINI_CHECK!(d6 == 0.0);
+        MINI_CHECK!(d7 == 0.0);
+        MINI_CHECK!((d8 - (16.25f64.sqrt() - 1.0)).abs() < 1e-6);
+        MINI_CHECK!(a8.distance(&Point::new(0.9, 1.2, 4.0), None) < 1e-6);
+    })
+}
+
 pub fn run_brep_volume() -> TestResult {
     MINI_TEST!("Volume", {
         use crate::BRep;
@@ -2017,6 +2127,21 @@ REGISTER_MINI_TEST!(
     "BRep",
     "Protobuf Roundtrip",
     crate::brep_test::run_brep_protobuf_roundtrip
+);
+REGISTER_MINI_TEST!(
+    "BRep",
+    "Element Identity",
+    crate::brep_test::run_brep_element_identity
+);
+REGISTER_MINI_TEST!(
+    "BRep",
+    "Protobuf Legacy File",
+    crate::brep_test::run_brep_protobuf_legacy_file
+);
+REGISTER_MINI_TEST!(
+    "BRep",
+    "Distance To Brep",
+    crate::brep_test::run_brep_distance_to_brep
 );
 REGISTER_MINI_TEST!("BRep", "Volume", crate::brep_test::run_brep_volume);
 REGISTER_MINI_TEST!(

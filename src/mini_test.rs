@@ -578,6 +578,21 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
         },
         RegisteredTest {
             group: "BRep",
+            name: "Element Identity",
+            func: run_brep_element_identity,
+        },
+        RegisteredTest {
+            group: "BRep",
+            name: "Protobuf Legacy File",
+            func: run_brep_protobuf_legacy_file,
+        },
+        RegisteredTest {
+            group: "BRep",
+            name: "Distance To Brep",
+            func: run_brep_distance_to_brep,
+        },
+        RegisteredTest {
+            group: "BRep",
             name: "Volume",
             func: run_brep_volume,
         },
