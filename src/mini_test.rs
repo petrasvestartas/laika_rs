@@ -2181,6 +2181,16 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
         },
         RegisteredTest {
             group: "Mesh",
+            name: "Sections By Planes",
+            func: run_mesh_sections_by_planes,
+        },
+        RegisteredTest {
+            group: "Mesh",
+            name: "Sections By Parallel Planes",
+            func: run_mesh_sections_by_parallel_planes,
+        },
+        RegisteredTest {
+            group: "Mesh",
             name: "Volume Far From Origin",
             func: run_mesh_volume_far_from_origin,
         },
@@ -2193,6 +2203,11 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "Mesh",
             name: "Protobuf Roundtrip",
             func: run_mesh_protobuf_roundtrip,
+        },
+        RegisteredTest {
+            group: "Mesh",
+            name: "Protobuf Triangulate Faces",
+            func: run_mesh_protobuf_triangulate_faces,
         },
         RegisteredTest {
             group: "Mesh",
@@ -2413,6 +2428,26 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "Mesh",
             name: "Triangle Aabb Tree",
             func: run_mesh_triangle_aabb_tree,
+        },
+        RegisteredTest {
+            group: "Mesh",
+            name: "Face Triangles",
+            func: run_mesh_face_triangles,
+        },
+        RegisteredTest {
+            group: "Mesh",
+            name: "Ray Concave Quad",
+            func: run_mesh_ray_concave_quad,
+        },
+        RegisteredTest {
+            group: "Mesh",
+            name: "Signed Distance",
+            func: run_mesh_signed_distance,
+        },
+        RegisteredTest {
+            group: "Mesh",
+            name: "Signed Distance Open",
+            func: run_mesh_signed_distance_open,
         },
         RegisteredTest {
             group: "Mesh",

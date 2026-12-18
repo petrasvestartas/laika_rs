@@ -5,6 +5,7 @@ use crate::closest::Closest;
 use crate::element::Element;
 use crate::line::Line;
 use crate::mesh::Mesh;
+use crate::mesh::QuadDiagonal;
 use crate::nurbscurve::NurbsCurve;
 use crate::nurbsknot::CurveInterpStyle;
 use crate::nurbsknot::CurveNurbsKnotStyle;
@@ -732,17 +733,17 @@ pub fn ray_mesh_hits(
 ) -> (bool, Vec<RayHit>) {
     let mut hits: Vec<RayHit> = Vec::new();
 
-    let (vertices, faces) = mesh.to_vertices_and_faces();
+    let face_keys = mesh.faces();
 
-    for (i, face) in faces.iter().enumerate() {
-        if face.len() < 3 {
+    for (i, face_key) in face_keys.iter().enumerate() {
+        let Some(triangles) = mesh.face_triangles(*face_key, QuadDiagonal::Shortest) else {
             continue;
-        }
+        };
 
-        for j in 1..face.len() - 1 {
-            let v0 = &vertices[face[0]];
-            let v1 = &vertices[face[j]];
-            let v2 = &vertices[face[j + 1]];
+        for triangle in &triangles {
+            let v0 = &mesh.vertex[&triangle[0]].position();
+            let v1 = &mesh.vertex[&triangle[1]].position();
+            let v2 = &mesh.vertex[&triangle[2]].position();
 
             let (hit, t, u, v, _) = ray_triangle_parameters(origin, direction, v0, v1, v2, epsilon);
 

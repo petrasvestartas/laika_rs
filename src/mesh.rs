@@ -93,6 +93,14 @@ pub enum NormalWeighting {
     Uniform,
 }
 
+/// Diagonal that splits a quad into two triangles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuadDiagonal {
+    Shortest,   // Shortest diagonal whose triangles keep the face orientation, else 02.
+    Diagonal02, // Diagonal from corner 0 to corner 2.
+    Diagonal13, // Diagonal from corner 1 to corner 3.
+}
+
 /// A vertex's attribute map, allocated only once something is stored in it.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[allow(clippy::box_collection)]
@@ -2502,10 +2510,34 @@ fn section_edges(
     }
 }
 
-/// The section graph: the events of every face crossing the plane linked in pairs, then every edge in the plane where faces from both sides meet; faces lying in the plane skipped.
-fn section_links(
+/// One face of a section: its rings with the holes turned against the outer ring, and its Newell normal.
+struct SectionFace {
+    rings: Vec<Vec<usize>>, // Outer ring, then the holes.
+    normal: Vector,         // Newell normal of the outer ring.
+}
+
+/// The section faces of the given keys, in the order given.
+fn section_faces(
+    keys: &[usize],
     faces: &HashMap<usize, Vec<usize>>,
     holes: &HashMap<usize, Vec<Vec<usize>>>,
+    points: &BTreeMap<usize, Point>,
+) -> Vec<SectionFace> {
+    let mut result = Vec::with_capacity(keys.len());
+
+    for &key in keys {
+        let ring = &faces[&key];
+        let normal = newell_normal(&cut_points(ring, points));
+        let rings = cut_rings(key, ring, holes, &normal, points);
+        result.push(SectionFace { rings, normal });
+    }
+
+    result
+}
+
+/// The section graph: the events of every face crossing the plane linked in pairs, then every edge in the plane where faces from both sides meet; faces lying in the plane skipped.
+fn section_links(
+    faces: &[&SectionFace],
     distance: &BTreeMap<usize, f64>,
     points: &BTreeMap<usize, Point>,
     axis: &Vector,
@@ -2513,17 +2545,12 @@ fn section_links(
 ) -> BTreeMap<(usize, usize), Vec<(usize, usize)>> {
     let mut links: BTreeMap<(usize, usize), Vec<(usize, usize)>> = BTreeMap::new();
     let mut edges: BTreeMap<(usize, usize), i32> = BTreeMap::new();
-    let mut keys: Vec<usize> = faces.keys().copied().collect();
-    keys.sort();
 
-    for face in keys {
-        let vertices = &faces[&face];
-        let normal = newell_normal(&cut_points(vertices, points));
-        let rings = cut_rings(face, vertices, holes, &normal, points);
+    for face in faces {
         let mut low = 0;
         let mut high = 0;
 
-        for ring in &rings {
+        for ring in &face.rings {
             for key in ring {
                 low = low.min(section_sign(distance[key]));
                 high = high.max(section_sign(distance[key]));
@@ -2531,14 +2558,14 @@ fn section_links(
         }
 
         let sides = (if low < 0 { 1 } else { 0 }) | (if high > 0 { 2 } else { 0 });
-        section_edges(&rings, distance, sides, &mut edges);
-        let mut direction = axis.cross(&normal);
+        section_edges(&face.rings, distance, sides, &mut edges);
+        let mut direction = axis.cross(&face.normal);
 
         if low == 0 || high == 0 || !direction.normalize_self() {
             continue;
         }
 
-        let events = section_events(&rings, distance, points, &direction, found);
+        let events = section_events(&face.rings, distance, points, &direction, found);
 
         for i in (0..events.len().saturating_sub(1)).step_by(2) {
             section_link(&mut links, events[i], events[i + 1]);
@@ -2614,6 +2641,72 @@ fn section_polylines(
     }
 
     section
+}
+
+/// Vertex positions by key.
+fn section_points(vertex: &HashMap<usize, VertexData>) -> BTreeMap<usize, Point> {
+    let mut points: BTreeMap<usize, Point> = BTreeMap::new();
+
+    for (key, data) in vertex {
+        points.insert(*key, data.position());
+    }
+
+    points
+}
+
+/// Section of the given faces by one plane, the plane distance of every ring vertex snapped to zero within tolerance.
+fn section_level(
+    faces: &[&SectionFace],
+    points: &BTreeMap<usize, Point>,
+    tolerance: f64,
+    plane: &Plane,
+) -> Vec<Polyline> {
+    let mut distance: BTreeMap<usize, f64> = BTreeMap::new();
+
+    for face in faces {
+        for ring in &face.rings {
+            for key in ring {
+                let offset = (&points[key] - &plane.origin()).dot(&plane.z_axis());
+
+                if offset.abs() <= tolerance {
+                    distance.insert(*key, 0.0);
+                } else {
+                    distance.insert(*key, offset);
+                }
+            }
+        }
+    }
+
+    let mut found: BTreeMap<(usize, usize), Point> = BTreeMap::new();
+    let links = section_links(faces, &distance, points, &plane.z_axis(), &mut found);
+
+    section_polylines(&section_chains(&links), &found, plane)
+}
+
+/// References to every section face.
+fn section_all(faces: &[SectionFace]) -> Vec<&SectionFace> {
+    let mut result = Vec::with_capacity(faces.len());
+
+    for face in faces {
+        result.push(face);
+    }
+
+    result
+}
+
+/// Lowest and highest plane height of the ring vertices of a face.
+fn section_span(face: &SectionFace, height: &BTreeMap<usize, f64>) -> (f64, f64) {
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+
+    for ring in &face.rings {
+        for key in ring {
+            low = low.min(height[key]);
+            high = high.max(height[key]);
+        }
+    }
+
+    (low, high)
 }
 
 const ARRANGEMENT_PRECISION: f64 = 0.1; // Vertex weld of from_lines as a share of the tolerance.
@@ -2841,6 +2934,410 @@ fn cut_tolerance(points: &BTreeMap<usize, Point>) -> f64 {
     }
 
     1e-9 * low.distance(&high, None)
+}
+
+/// Whether triangle abc is not degenerate and winds the way normal points.
+fn triangle_keeps(a: &Point, b: &Point, c: &Point, normal: &Vector) -> bool {
+    (b - a).cross(&(c - a)).dot(normal) > 0.0
+}
+
+/// Whether every triangle of the fan from corner 0 keeps the orientation.
+fn fan_keeps(points: &[Point], normal: &Vector) -> bool {
+    for i in 1..points.len().saturating_sub(1) {
+        if !triangle_keeps(&points[0], &points[i], &points[i + 1], normal) {
+            return false;
+        }
+    }
+
+    true
+}
+
+/// The two triangles of a quad: the chosen diagonal, or the shortest one whose triangles keep the orientation.
+fn quad_triangles(
+    keys: &[usize],
+    points: &[Point],
+    normal: &Vector,
+    diagonal: QuadDiagonal,
+) -> Vec<[usize; 3]> {
+    let split02 = vec![[keys[0], keys[1], keys[2]], [keys[0], keys[2], keys[3]]];
+    let split13 = vec![[keys[0], keys[1], keys[3]], [keys[1], keys[2], keys[3]]];
+
+    if diagonal == QuadDiagonal::Diagonal02 {
+        return split02;
+    }
+
+    if diagonal == QuadDiagonal::Diagonal13 {
+        return split13;
+    }
+
+    let valid02 = triangle_keeps(&points[0], &points[1], &points[2], normal)
+        && triangle_keeps(&points[0], &points[2], &points[3], normal);
+    let valid13 = triangle_keeps(&points[0], &points[1], &points[3], normal)
+        && triangle_keeps(&points[1], &points[2], &points[3], normal);
+    let length02 = (&points[2] - &points[0]).magnitude_squared();
+    let length13 = (&points[3] - &points[1]).magnitude_squared();
+
+    if valid13 && (!valid02 || length13 < length02) {
+        return split13;
+    }
+
+    split02
+}
+
+/// The fan of a ring from corner 0.
+fn fan_triangles(keys: &[usize]) -> Vec<[usize; 3]> {
+    let mut triangles = Vec::new();
+
+    for i in 1..keys.len().saturating_sub(1) {
+        triangles.push([keys[0], keys[i], keys[i + 1]]);
+    }
+
+    triangles
+}
+
+/// The triangles of an n-gon: the fan from corner 0 when it keeps the orientation, else a planar CDT turned to the normal.
+fn polygon_triangles(keys: &[usize], points: &[Point], normal: &Vector) -> Vec<[usize; 3]> {
+    if fan_keeps(points, normal) {
+        return fan_triangles(keys);
+    }
+
+    let mut triangles = Vec::new();
+
+    for (a, b, c) in planar_cdt(points) {
+        if triangle_keeps(&points[a], &points[b], &points[c], normal) {
+            triangles.push([keys[a], keys[b], keys[c]]);
+        } else {
+            triangles.push([keys[a], keys[c], keys[b]]);
+        }
+    }
+
+    if triangles.is_empty() {
+        return fan_triangles(keys);
+    }
+
+    triangles
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Signed distance
+// ═══════════════════════════════════════════════════════════════════════════
+/// Points one signed_distance worker takes at a time.
+const SIGNED_DISTANCE_BLOCK: usize = 1024;
+
+/// Depth bound of the signed_distance traversal stack.
+const SIGNED_DISTANCE_STACK: usize = 64;
+
+/// Distances of many points with their closest points and face keys.
+pub struct MeshSignedDistance {
+    pub distances: Vec<f64>, // Distance per point, negative inside a closed mesh.
+    pub points: Vec<Point>,  // Closest point per point, empty unless asked.
+    pub faces: Vec<usize>,   // Face key of each closest point, empty unless asked.
+}
+
+/// Unit normal of each cached triangle and the angle-weighted pseudonormals of its edges and corners (Baerentzen and Aanaes).
+struct Pseudonormals {
+    faces: Vec<[f64; 3]>,    // Unit normal per triangle.
+    edges: Vec<[f64; 3]>,    // Normal sum of edge k (ab, bc, ca) of triangle t at 3 * t + k.
+    vertices: Vec<[f64; 3]>, // Angle-weighted normal sum per vertex.
+}
+
+/// Closest feature of one query: squared distance, triangle, closest point and feature code.
+#[derive(Clone, Copy)]
+struct ClosestFeature {
+    squared: f64,    // Squared distance.
+    triangle: i32,   // Cached triangle id.
+    point: [f64; 3], // Closest point.
+    feature: usize,  // 0 inside, 1..3 corners a b c, 4..6 edges ab bc ca.
+}
+
+/// Mesh data every signed_distance query reads.
+struct SignedDistanceInput<'a> {
+    tree: &'a SpatialAABBTree,         // Cached triangle AABB tree.
+    face_subidx: &'a [(usize, usize)], // Face index and sub-triangle per triangle.
+    face_keys: Vec<usize>,             // Face keys by face index.
+    xyz: Vec<[f64; 3]>,                // Vertex coordinates by index.
+    triangles: &'a [[usize; 3]],       // Vertex indices per triangle.
+    normals: Pseudonormals,            // Pseudonormals of the triangles.
+    closed: bool,                      // Whether the sign applies.
+}
+
+/// Signed distance, closest point and face key of one query.
+#[derive(Clone, Copy, Default)]
+struct SignedDistanceHit {
+    distance: f64,   // Distance, negative inside when closed.
+    point: [f64; 3], // Closest point.
+    face: usize,     // Face key of the closest point.
+}
+
+/// Difference a - b.
+fn sd_sub(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// Dot product.
+fn sd_dot(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Cross product.
+fn sd_cross(a: &[f64; 3], b: &[f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Point a + d * t.
+fn sd_along(a: &[f64; 3], d: &[f64; 3], t: f64) -> [f64; 3] {
+    [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t]
+}
+
+/// Coordinates of a point.
+fn sd_xyz(p: &Point) -> [f64; 3] {
+    [p[0], p[1], p[2]]
+}
+
+/// Closest point on triangle abc to p and its feature (Ericson, Real-Time Collision Detection 5.1.5).
+fn sd_triangle_closest(
+    p: &[f64; 3],
+    a: &[f64; 3],
+    b: &[f64; 3],
+    c: &[f64; 3],
+    feature: &mut usize,
+) -> [f64; 3] {
+    let ab = sd_sub(b, a);
+    let ac = sd_sub(c, a);
+    let ap = sd_sub(p, a);
+    let d1 = sd_dot(&ab, &ap);
+    let d2 = sd_dot(&ac, &ap);
+    *feature = 1;
+
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return *a;
+    }
+
+    let bp = sd_sub(p, b);
+    let d3 = sd_dot(&ab, &bp);
+    let d4 = sd_dot(&ac, &bp);
+    *feature = 2;
+
+    if d3 >= 0.0 && d4 <= d3 {
+        return *b;
+    }
+
+    let vc = d1 * d4 - d3 * d2;
+    *feature = 4;
+
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return sd_along(a, &ab, d1 / (d1 - d3));
+    }
+
+    let cp = sd_sub(p, c);
+    let d5 = sd_dot(&ab, &cp);
+    let d6 = sd_dot(&ac, &cp);
+    *feature = 3;
+
+    if d6 >= 0.0 && d5 <= d6 {
+        return *c;
+    }
+
+    let vb = d5 * d2 - d1 * d6;
+    *feature = 6;
+
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return sd_along(a, &ac, d2 / (d2 - d6));
+    }
+
+    let va = d3 * d6 - d5 * d4;
+    *feature = 5;
+
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return sd_along(b, &sd_sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+
+    let denom = 1.0 / (va + vb + vc);
+    *feature = 0;
+
+    sd_along(&sd_along(a, &ab, vb * denom), &ac, vc * denom)
+}
+
+/// Squared distance from p to the box, zero inside.
+fn sd_box_squared(aabb: &AABB, p: &[f64; 3]) -> f64 {
+    let dx = 0.0f64.max((p[0] - aabb.cx).abs() - aabb.hx);
+    let dy = 0.0f64.max((p[1] - aabb.cy).abs() - aabb.hy);
+    let dz = 0.0f64.max((p[2] - aabb.cz).abs() - aabb.hz);
+
+    dx * dx + dy * dy + dz * dz
+}
+
+/// Unit vector of v, zero when v is zero.
+fn sd_unit(v: &[f64; 3]) -> [f64; 3] {
+    let length = sd_dot(v, v).sqrt();
+
+    if length == 0.0 {
+        return [0.0, 0.0, 0.0];
+    }
+
+    [v[0] / length, v[1] / length, v[2] / length]
+}
+
+/// Pseudonormals of the cached triangles, summed corner by corner over the triangles in id order.
+fn sd_pseudonormals(xyz: &[[f64; 3]], triangles: &[[usize; 3]]) -> Pseudonormals {
+    let mut normals = Pseudonormals {
+        faces: vec![[0.0, 0.0, 0.0]; triangles.len()],
+        edges: vec![[0.0, 0.0, 0.0]; 3 * triangles.len()],
+        vertices: vec![[0.0, 0.0, 0.0]; xyz.len()],
+    };
+    let mut edge_sums: BTreeMap<(usize, usize), [f64; 3]> = BTreeMap::new();
+
+    for t in 0..triangles.len() {
+        let ab = sd_sub(&xyz[triangles[t][1]], &xyz[triangles[t][0]]);
+        let ac = sd_sub(&xyz[triangles[t][2]], &xyz[triangles[t][0]]);
+        normals.faces[t] = sd_unit(&sd_cross(&ab, &ac));
+    }
+
+    for k in 0..3 {
+        for t in 0..triangles.len() {
+            let i = triangles[t][k];
+            let j = triangles[t][(k + 1) % 3];
+            let e1 = sd_sub(&xyz[j], &xyz[i]);
+            let e2 = sd_sub(&xyz[triangles[t][(k + 2) % 3]], &xyz[i]);
+            let e1xe2 = sd_cross(&e1, &e2);
+            let angle = sd_dot(&e1xe2, &e1xe2).sqrt().atan2(sd_dot(&e1, &e2));
+            let sum = edge_sums
+                .entry((i.min(j), i.max(j)))
+                .or_insert([0.0, 0.0, 0.0]);
+
+            let normal = normals.faces[t];
+
+            for (d, component) in normal.iter().enumerate() {
+                normals.vertices[i][d] += component * angle;
+                sum[d] += component;
+            }
+        }
+    }
+
+    for k in 0..3 {
+        for (t, triangle) in triangles.iter().enumerate() {
+            let i = triangle[k];
+            let j = triangle[(k + 1) % 3];
+            normals.edges[3 * t + k] = edge_sums[&(i.min(j), i.max(j))];
+        }
+    }
+
+    normals
+}
+
+/// Closest feature of p among the cached triangles, the lowest triangle id on a tie.
+fn sd_closest(
+    p: &[f64; 3],
+    tree: &SpatialAABBTree,
+    xyz: &[[f64; 3]],
+    triangles: &[[usize; 3]],
+) -> ClosestFeature {
+    let mut best = ClosestFeature {
+        squared: f64::INFINITY,
+        triangle: -1,
+        point: [0.0, 0.0, 0.0],
+        feature: 0,
+    };
+    let mut stack = [0usize; SIGNED_DISTANCE_STACK];
+    let mut top = 0;
+    stack[top] = 0;
+    top += 1;
+
+    while top > 0 {
+        top -= 1;
+        let ni = stack[top];
+        let node = &tree.nodes[ni];
+
+        if sd_box_squared(&node.aabb, p) > best.squared {
+            continue;
+        }
+
+        if node.object_id >= 0 {
+            let t = &triangles[node.object_id as usize];
+            let mut feature = 0;
+            let point = sd_triangle_closest(p, &xyz[t[0]], &xyz[t[1]], &xyz[t[2]], &mut feature);
+            let d = sd_sub(p, &point);
+            let squared = sd_dot(&d, &d);
+
+            if squared < best.squared || (squared == best.squared && node.object_id < best.triangle)
+            {
+                best = ClosestFeature {
+                    squared,
+                    triangle: node.object_id,
+                    point,
+                    feature,
+                };
+            }
+
+            continue;
+        }
+
+        let left = ni + 1;
+        let right = node.right as usize;
+        let ld = sd_box_squared(&tree.nodes[left].aabb, p);
+        let rd = sd_box_squared(&tree.nodes[right].aabb, p);
+        assert!(top + 2 <= SIGNED_DISTANCE_STACK);
+
+        if ld <= rd {
+            stack[top] = right;
+            stack[top + 1] = left;
+        } else {
+            stack[top] = left;
+            stack[top + 1] = right;
+        }
+
+        top += 2;
+    }
+
+    best
+}
+
+/// Pseudonormal of the feature a closest point lies on.
+fn sd_feature_normal<'a>(
+    normals: &'a Pseudonormals,
+    triangles: &[[usize; 3]],
+    closest: &ClosestFeature,
+) -> &'a [f64; 3] {
+    let t = closest.triangle as usize;
+
+    if closest.feature == 0 {
+        return &normals.faces[t];
+    }
+
+    if closest.feature <= 3 {
+        return &normals.vertices[triangles[t][closest.feature - 1]];
+    }
+
+    &normals.edges[3 * t + closest.feature - 4]
+}
+
+/// Signed distance of points[i] into hits for every i of block b, negative inside when closed.
+fn sd_block(
+    b: usize,
+    points: &[Point],
+    input: &SignedDistanceInput,
+    hits: &mut [SignedDistanceHit],
+) {
+    let start = b * SIGNED_DISTANCE_BLOCK;
+
+    for (k, hit) in hits.iter_mut().enumerate() {
+        let p = sd_xyz(&points[start + k]);
+        let closest = sd_closest(&p, input.tree, &input.xyz, input.triangles);
+        let normal = sd_feature_normal(&input.normals, input.triangles, &closest);
+        let side = sd_dot(&sd_sub(&p, &closest.point), normal);
+        hit.distance = closest.squared.sqrt();
+
+        if input.closed && side < 0.0 {
+            hit.distance = -hit.distance;
+        }
+
+        hit.point = closest.point;
+        hit.face = input.face_keys[input.face_subidx[closest.triangle as usize].0];
+    }
 }
 
 /// Top, bottom and side meshes of a shell.
@@ -6013,41 +6510,56 @@ impl Mesh {
     // ═══════════════════════════════════════════════════════════════════════════
     // Triangle BVH
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Every triangle of the mesh: the stored triangulation of an n-gon, a fan from vertex 0 otherwise.
-    fn triangle_tasks(&self, faces: &[Vec<usize>]) -> Vec<(usize, usize, usize, usize, usize)> {
+    /// Return the triangles of a face: its stored triangulation, a quad split by diagonal, a fan that keeps the orientation, else a planar CDT.
+    pub fn face_triangles(
+        &self,
+        face_key: usize,
+        diagonal: QuadDiagonal,
+    ) -> Option<Vec<[usize; 3]>> {
+        let keys = self.face.get(&face_key)?;
+
+        if let Some(stored) = self.triangulation.get(&face_key) {
+            return Some(stored.clone());
+        }
+
+        if keys.len() < 4 {
+            return Some(fan_triangles(keys));
+        }
+
+        let mut points = Vec::with_capacity(keys.len());
+
+        for key in keys {
+            points.push(self.vertex[key].position());
+        }
+
+        let normal = newell_normal(&points);
+
+        if keys.len() == 4 {
+            return Some(quad_triangles(keys, &points, &normal, diagonal));
+        }
+
+        Some(polygon_triangles(keys, &points, &normal))
+    }
+
+    /// Every triangle of the mesh by face_triangles, faces in key order.
+    fn triangle_tasks(&self) -> Vec<(usize, usize, usize, usize, usize)> {
         let vkey_to_idx = self.vertex_index();
         let face_keys = self.faces();
         let mut tasks = Vec::new();
 
-        for fi in 0..faces.len() {
-            let fv = &faces[fi];
-
-            if fv.len() < 3 {
+        for (fi, face_key) in face_keys.iter().enumerate() {
+            let Some(triangles) = self.face_triangles(*face_key, QuadDiagonal::Shortest) else {
                 continue;
-            }
-
-            let tris = if fv.len() >= 5 {
-                self.triangulation.get(&face_keys[fi])
-            } else {
-                None
             };
 
-            if let Some(tris) = tris {
-                for (j, t) in tris.iter().enumerate() {
-                    tasks.push((
-                        vkey_to_idx[&t[0]],
-                        vkey_to_idx[&t[1]],
-                        vkey_to_idx[&t[2]],
-                        fi,
-                        j,
-                    ));
-                }
-
-                continue;
-            }
-
-            for j in 1..fv.len() - 1 {
-                tasks.push((fv[0], fv[j], fv[j + 1], fi, j));
+            for (j, t) in triangles.iter().enumerate() {
+                tasks.push((
+                    vkey_to_idx[&t[0]],
+                    vkey_to_idx[&t[1]],
+                    vkey_to_idx[&t[2]],
+                    fi,
+                    j,
+                ));
             }
         }
 
@@ -6093,8 +6605,8 @@ impl Mesh {
         }
 
         self.clear_triangle_bvh();
-        let (vertices, faces) = self.to_vertices_and_faces();
-        let tasks = self.triangle_tasks(&faces);
+        let (vertices, _) = self.to_vertices_and_faces();
+        let tasks = self.triangle_tasks();
         self.tri_vertices = vertices;
 
         for (i0, i1, i2, face_idx, sub_idx) in tasks {
@@ -6187,6 +6699,80 @@ impl Mesh {
     /// Return the cached triangle AABB tree, nullptr before build_triangle_aabb_tree.
     pub fn get_cached_aabb_tree(&self) -> Option<&SpatialAABBTree> {
         self.tri_aabb_tree.as_ref()
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Signed distance
+    // ═══════════════════════════════════════════════════════════════════════════
+    /// Return the distance of each point to the triangulated faces, negative inside a closed outward-wound mesh and unsigned for an open one.
+    pub fn signed_distance(
+        &mut self,
+        points: &[Point],
+        with_closest: bool,
+        parallel: bool,
+    ) -> MeshSignedDistance {
+        let mut result = MeshSignedDistance {
+            distances: vec![f64::INFINITY; points.len()],
+            points: Vec::new(),
+            faces: Vec::new(),
+        };
+
+        if with_closest {
+            result.points = vec![Point::new(0.0, 0.0, 0.0); points.len()];
+            result.faces = vec![0; points.len()];
+        }
+
+        self.build_triangle_aabb_tree(false);
+        let closed = self.is_closed();
+        let face_keys = self.faces();
+        let Some(tree) = self.tri_aabb_tree.as_ref() else {
+            return result;
+        };
+
+        if tree.empty() {
+            return result;
+        }
+
+        let mut xyz = Vec::with_capacity(self.tri_vertices.len());
+
+        for p in &self.tri_vertices {
+            xyz.push(sd_xyz(p));
+        }
+
+        let normals = sd_pseudonormals(&xyz, &self.tri_tris);
+        let input = SignedDistanceInput {
+            tree,
+            face_subidx: &self.tri_face_subidx,
+            face_keys,
+            xyz,
+            triangles: &self.tri_tris,
+            normals,
+            closed,
+        };
+        let mut hits = vec![SignedDistanceHit::default(); points.len()];
+
+        if parallel {
+            use rayon::prelude::*;
+
+            hits.par_chunks_mut(SIGNED_DISTANCE_BLOCK)
+                .enumerate()
+                .for_each(|(b, chunk)| sd_block(b, points, &input, chunk));
+        } else {
+            for (b, chunk) in hits.chunks_mut(SIGNED_DISTANCE_BLOCK).enumerate() {
+                sd_block(b, points, &input, chunk);
+            }
+        }
+
+        for (i, hit) in hits.iter().enumerate() {
+            result.distances[i] = hit.distance;
+
+            if with_closest {
+                result.points[i] = Point::new(hit.point[0], hit.point[1], hit.point[2]);
+                result.faces[i] = hit.face;
+            }
+        }
+
+        result
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -6308,38 +6894,105 @@ impl Mesh {
 
     /// Return where the plane cuts the faces crossing it: closed loops first, outer loops counter-clockwise about the plane normal and holes clockwise, then the open chains of an open surface; faces lying in the plane are skipped; empty when the mesh does not cross the plane.
     pub fn section_by_plane(&self, plane: &Plane) -> Vec<Polyline> {
-        let mut points: BTreeMap<usize, Point> = BTreeMap::new();
+        let points = section_points(&self.vertex);
+        let faces = section_faces(&self.faces(), &self.face, &self.face_holes, &points);
 
-        for (key, data) in &self.vertex {
-            points.insert(*key, data.position());
+        section_level(&section_all(&faces), &points, cut_tolerance(&points), plane)
+    }
+
+    /// Return section_by_plane of every plane, the face rings and normals computed once.
+    pub fn sections_by_planes(&self, planes: &[Plane]) -> Vec<Vec<Polyline>> {
+        let points = section_points(&self.vertex);
+        let faces = section_faces(&self.faces(), &self.face, &self.face_holes, &points);
+        let all = section_all(&faces);
+        let tolerance = cut_tolerance(&points);
+        let mut sections = Vec::with_capacity(planes.len());
+
+        for plane in planes {
+            sections.push(section_level(&all, &points, tolerance, plane));
         }
 
+        sections
+    }
+
+    /// Return section_by_plane of plane moved along its normal by each offset, faces sorted by height once and swept level by level.
+    pub fn sections_by_parallel_planes(
+        &self,
+        plane: &Plane,
+        offsets: &[f64],
+    ) -> Vec<Vec<Polyline>> {
+        let points = section_points(&self.vertex);
+        let faces = section_faces(&self.faces(), &self.face, &self.face_holes, &points);
         let tolerance = cut_tolerance(&points);
-        let mut distance: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut axis = plane.z_axis();
+        let mut height: BTreeMap<usize, f64> = BTreeMap::new();
+        let origin = plane.origin();
+        let mut reach = Vector::new(origin[0], origin[1], origin[2]).magnitude();
+
+        if !axis.normalize_self() {
+            return vec![Vec::new(); offsets.len()];
+        }
 
         for (key, point) in &points {
-            let offset = (point - &plane.origin()).dot(&plane.z_axis());
-            distance.insert(
-                *key,
-                if offset.abs() <= tolerance {
-                    0.0
-                } else {
-                    offset
-                },
+            let arm = point - &origin;
+            height.insert(*key, arm.dot(&axis));
+            reach = reach.max(arm.magnitude());
+        }
+
+        let mut starts: Vec<(f64, usize)> = Vec::new();
+        let mut ends: Vec<f64> = Vec::new();
+
+        for (f, face) in faces.iter().enumerate() {
+            let span = section_span(face, &height);
+            starts.push((span.0, f));
+            ends.push(span.1);
+        }
+
+        let mut levels: Vec<(f64, usize)> = Vec::new();
+
+        for (k, offset) in offsets.iter().enumerate() {
+            levels.push((*offset, k));
+            reach = reach.max(offset.abs());
+        }
+
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        levels.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let margin = tolerance + 1e-12 * reach;
+        let mut sections: Vec<Vec<Polyline>> = vec![Vec::new(); offsets.len()];
+        let mut active: BTreeSet<usize> = BTreeSet::new();
+        let mut next = 0;
+
+        for level in &levels {
+            while next < starts.len() && starts[next].0 <= level.0 + margin {
+                active.insert(starts[next].1);
+                next += 1;
+            }
+
+            let mut crossing: Vec<&SectionFace> = Vec::new();
+            let mut expired: Vec<usize> = Vec::new();
+
+            for &f in &active {
+                if ends[f] < level.0 - margin {
+                    expired.push(f);
+                    continue;
+                }
+
+                crossing.push(&faces[f]);
+            }
+
+            for f in expired {
+                active.remove(&f);
+            }
+
+            sections[level.1] = section_level(
+                &crossing,
+                &points,
+                tolerance,
+                &plane.translate_by_normal(level.0),
             );
         }
 
-        let mut found: BTreeMap<(usize, usize), Point> = BTreeMap::new();
-        let links = section_links(
-            &self.face,
-            &self.face_holes,
-            &distance,
-            &points,
-            &plane.z_axis(),
-            &mut found,
-        );
-
-        section_polylines(&section_chains(&links), &found, plane)
+        sections
     }
 
     // ═══════════════════════════════════════════════════════════════════════════
@@ -7332,78 +7985,30 @@ impl Mesh {
         total
     }
 
-    /// Fill triangulation for every n-gon a fan from vertex 0 would render wrong.
+    /// Store face_triangles for every face whose fan from corner 0 flips or degenerates.
     fn triangulate_faces(&mut self) {
-        for face_key in self.faces() {
-            if self.triangulation.contains_key(&face_key) {
+        for fk in self.faces() {
+            let keys = self.face[&fk].clone();
+
+            if keys.len() < 4 || self.triangulation.contains_key(&fk) {
                 continue;
             }
 
-            let Some(keys) = self.face_vertices(face_key).cloned() else {
+            let Some(points) = self.face_points(fk) else {
+                continue;
+            };
+
+            if fan_keeps(&points, &newell_normal(&points)) {
+                continue;
+            }
+
+            let Some(triangles) = self.face_triangles(fk, QuadDiagonal::Shortest) else {
                 continue;
             };
 
-            if keys.len() < 4 {
-                continue;
+            if triangles != fan_triangles(&keys) {
+                self.set_face_triangulation(fk, triangles);
             }
-
-            let Some(points) = self.face_points(face_key) else {
-                continue;
-            };
-            let normal = newell_normal(&points);
-            let (nx, ny, nz) = (normal[0], normal[1], normal[2]);
-
-            if nx * nx + ny * ny + nz * nz < 0.5 {
-                continue;
-            }
-
-            let mut fan_is_wrong = false;
-
-            for i in 1..keys.len() - 1 {
-                let (p0, p1, p2) = (&points[0], &points[i], &points[i + 1]);
-                let (e1x, e1y, e1z) = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
-                let (e2x, e2y, e2z) = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]);
-                let cross = [
-                    e1y * e2z - e1z * e2y,
-                    e1z * e2x - e1x * e2z,
-                    e1x * e2y - e1y * e2x,
-                ];
-
-                if cross[0] * nx + cross[1] * ny + cross[2] * nz < 0.0 {
-                    fan_is_wrong = true;
-                }
-            }
-
-            if !fan_is_wrong {
-                continue;
-            }
-
-            let tris = planar_cdt(&points);
-
-            if tris.is_empty() {
-                continue;
-            }
-
-            let mut oriented: Vec<[usize; 3]> = Vec::with_capacity(tris.len());
-
-            for &(a, b, c) in &tris {
-                let (p0, p1, p2) = (&points[a], &points[b], &points[c]);
-                let (e1x, e1y, e1z) = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
-                let (e2x, e2y, e2z) = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]);
-                let cross = [
-                    e1y * e2z - e1z * e2y,
-                    e1z * e2x - e1x * e2z,
-                    e1x * e2y - e1y * e2x,
-                ];
-
-                if cross[0] * nx + cross[1] * ny + cross[2] * nz < 0.0 {
-                    oriented.push([keys[a], keys[c], keys[b]]);
-                } else {
-                    oriented.push([keys[a], keys[b], keys[c]]);
-                }
-            }
-
-            self.triangulation.insert(face_key, oriented);
         }
     }
 
