@@ -1581,6 +1581,171 @@ REGISTER_MINI_TEST!(
     crate::polyline_test::run_polyline_offset_sides_degenerate
 );
 
+pub fn run_polyline_offset() -> TestResult {
+    MINI_TEST!("Offset", {
+        use crate::OffsetJoin;
+        use crate::Point;
+        use crate::Polyline;
+
+        let square = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(2.0, 0.0, 0.0),
+            Point::new(2.0, 2.0, 0.0),
+            Point::new(0.0, 2.0, 0.0),
+            Point::new(0.0, 0.0, 0.0),
+        ]);
+        let corner = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(4.0, 0.0, 0.0),
+            Point::new(4.0, 2.0, 0.0),
+            Point::new(2.0, 2.0, 0.0),
+            Point::new(2.0, 4.0, 0.0),
+            Point::new(0.0, 4.0, 0.0),
+            Point::new(0.0, 0.0, 0.0),
+        ]);
+        let dumbbell = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(2.0, 0.0, 0.0),
+            Point::new(2.0, 0.75, 0.0),
+            Point::new(4.0, 0.75, 0.0),
+            Point::new(4.0, 0.0, 0.0),
+            Point::new(6.0, 0.0, 0.0),
+            Point::new(6.0, 2.0, 0.0),
+            Point::new(4.0, 2.0, 0.0),
+            Point::new(4.0, 1.25, 0.0),
+            Point::new(2.0, 1.25, 0.0),
+            Point::new(2.0, 2.0, 0.0),
+            Point::new(0.0, 2.0, 0.0),
+            Point::new(0.0, 0.0, 0.0),
+        ]);
+        let path = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(4.0, 0.0, 0.0),
+            Point::new(4.0, 4.0, 0.0),
+        ]);
+        let square_miter = square.offset(1.0, OffsetJoin::Miter, 1e-3, 2.0);
+        let square_round = square.offset(1.0, OffsetJoin::Round, 1e-3, 2.0);
+        let square_bevel = square.offset(1.0, OffsetJoin::Bevel, 1e-3, 2.0);
+        let square_inset = square.offset(-0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        let square_gone = square.offset(-1.5, OffsetJoin::Round, 1e-3, 2.0);
+        let corner_miter = corner.offset(1.0, OffsetJoin::Miter, 1e-3, 2.0);
+        let corner_round = corner.offset(1.0, OffsetJoin::Round, 1e-3, 2.0);
+        let corner_bevel = corner.offset(1.0, OffsetJoin::Bevel, 1e-3, 2.0);
+        let inset_miter = corner.offset(-0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        let inset_round = corner.offset(-0.5, OffsetJoin::Round, 1e-3, 2.0);
+        let inset_bevel = corner.offset(-0.5, OffsetJoin::Bevel, 1e-3, 2.0);
+        let halves = dumbbell.offset(-0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        let band_miter = path.offset(1.0, OffsetJoin::Miter, 1e-3, 2.0);
+        let band_round = path.offset(1.0, OffsetJoin::Round, 1e-3, 2.0);
+        let band_bevel = path.offset(1.0, OffsetJoin::Bevel, 1e-3, 2.0);
+
+        MINI_CHECK!(square_miter.len() == 1);
+        MINI_CHECK!(square_miter[0].point_count() == 5);
+        MINI_CHECK!(square_miter[0].is_closed());
+        MINI_CHECK!(TOLERANCE.is_close(square_miter[0].area(), 16.0));
+        MINI_CHECK!((square_round[0].area() - (12.0 + Tolerance::PI)).abs() < 0.01);
+        MINI_CHECK!(TOLERANCE.is_close(square_bevel[0].area(), 14.0));
+        MINI_CHECK!(TOLERANCE.is_close(square_inset[0].area(), 1.0));
+        MINI_CHECK!(square_gone.is_empty());
+        MINI_CHECK!(TOLERANCE.is_close(corner_miter[0].area(), 32.0));
+        MINI_CHECK!((corner_round[0].area() - (27.0 + 1.25 * Tolerance::PI)).abs() < 0.01);
+        MINI_CHECK!(TOLERANCE.is_close(corner_bevel[0].area(), 29.5));
+        MINI_CHECK!(TOLERANCE.is_close(inset_miter[0].area(), 5.0));
+        MINI_CHECK!((inset_round[0].area() - (5.25 - Tolerance::PI / 16.0)).abs() < 0.01);
+        MINI_CHECK!(TOLERANCE.is_close(inset_bevel[0].area(), 5.125));
+        MINI_CHECK!(halves.len() == 2);
+        MINI_CHECK!(TOLERANCE.is_close(halves[0].area(), 1.0));
+        MINI_CHECK!(TOLERANCE.is_close(halves[1].area(), 1.0));
+        MINI_CHECK!(band_miter.len() == 1);
+        MINI_CHECK!(TOLERANCE.is_close(band_miter[0].area(), 16.0));
+        MINI_CHECK!((band_round[0].area() - (15.0 + 1.25 * Tolerance::PI)).abs() < 0.01);
+        MINI_CHECK!(TOLERANCE.is_close(band_bevel[0].area(), 15.5));
+    })
+}
+
+pub fn run_polyline_offset_regions() -> TestResult {
+    MINI_TEST!("Offset Regions", {
+        use crate::OffsetJoin;
+        use crate::Plane;
+        use crate::Point;
+        use crate::Polyline;
+        use crate::Vector;
+
+        let plane = Plane::xy_plane();
+        let outer = Polyline::rectangle(
+            &Point::new(0.0, 0.0, 0.0),
+            &Vector::new(1.0, 0.0, 0.0),
+            &Vector::new(0.0, 1.0, 0.0),
+            6.0,
+            6.0,
+            true,
+        );
+        let hole = Polyline::rectangle(
+            &Point::new(2.0, 2.0, 0.0),
+            &Vector::new(1.0, 0.0, 0.0),
+            &Vector::new(0.0, 1.0, 0.0),
+            2.0,
+            2.0,
+            true,
+        );
+        let rings = vec![outer, hole];
+        let same = Polyline::offset_regions(&rings, 0.0, OffsetJoin::Miter, 1e-3, 2.0);
+        let grown = Polyline::offset_regions(&rings, 0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        let filled = Polyline::offset_regions(&rings, 1.5, OffsetJoin::Miter, 1e-3, 2.0);
+        let shrunk = Polyline::offset_regions(&rings, -0.5, OffsetJoin::Miter, 1e-3, 2.0);
+        let rounded = Polyline::offset_regions(&rings, -0.5, OffsetJoin::Round, 1e-3, 2.0);
+        let gone = Polyline::offset_regions(&rings, -1.5, OffsetJoin::Miter, 1e-3, 2.0);
+        let mut grown_area = 0.0;
+        let mut shrunk_area = 0.0;
+        let mut rounded_area = 0.0;
+
+        for ring in &grown {
+            grown_area += if ring.is_clockwise(&plane) {
+                -ring.area()
+            } else {
+                ring.area()
+            };
+        }
+
+        for ring in &shrunk {
+            shrunk_area += if ring.is_clockwise(&plane) {
+                -ring.area()
+            } else {
+                ring.area()
+            };
+        }
+
+        for ring in &rounded {
+            rounded_area += if ring.is_clockwise(&plane) {
+                -ring.area()
+            } else {
+                ring.area()
+            };
+        }
+
+        MINI_CHECK!(same.len() == 2);
+        MINI_CHECK!(grown.len() == 2);
+        MINI_CHECK!(TOLERANCE.is_close(grown_area, 48.0));
+        MINI_CHECK!(filled.len() == 1);
+        MINI_CHECK!(TOLERANCE.is_close(filled[0].area(), 81.0));
+        MINI_CHECK!(shrunk.len() == 2);
+        MINI_CHECK!(TOLERANCE.is_close(shrunk_area, 16.0));
+        MINI_CHECK!((rounded_area - (17.0 - 0.25 * Tolerance::PI)).abs() < 0.01);
+        MINI_CHECK!(gone.is_empty());
+    })
+}
+
+REGISTER_MINI_TEST!(
+    "Polyline",
+    "Offset",
+    crate::polyline_test::run_polyline_offset
+);
+REGISTER_MINI_TEST!(
+    "Polyline",
+    "Offset Regions",
+    crate::polyline_test::run_polyline_offset_regions
+);
+
 pub fn run_polyline_is_visible_round_trip() -> TestResult {
     MINI_TEST!("Is Visible Round Trip", {
         use crate::Point;
@@ -1867,6 +2032,140 @@ REGISTER_MINI_TEST!(
     "Polyline",
     "Trimmed",
     crate::polyline_test::run_polyline_trimmed
+);
+
+pub fn run_polyline_split_by_plane() -> TestResult {
+    MINI_TEST!("Split By Plane", {
+        use crate::Plane;
+        use crate::Point;
+        use crate::Polyline;
+        use crate::Vector;
+
+        let plane =
+            Plane::from_point_normal(Point::new(0.0, 0.0, 0.0), Vector::new(1.0, 0.0, 0.0), None);
+        let shifted =
+            Plane::from_point_normal(Point::new(2.0, 0.0, 0.0), Vector::new(1.0, 0.0, 0.0), None);
+        let zigzag = Polyline::new(vec![
+            Point::new(-1.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(-1.0, 2.0, 0.0),
+        ]);
+        let through = Polyline::new(vec![
+            Point::new(-1.0, 0.0, 0.0),
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+        ]);
+        let along = Polyline::new(vec![
+            Point::new(-1.0, 0.0, 0.0),
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(1.0, 1.0, 0.0),
+        ]);
+        let looped = Polyline::new(vec![
+            Point::new(-1.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(1.0, 2.0, 0.0),
+            Point::new(-1.0, 2.0, 0.0),
+            Point::new(-1.0, 0.0, 0.0),
+        ]);
+        let near = Polyline::new(vec![
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(2.125, 1.0, 0.0),
+            Point::new(3.0, 1.0, 0.0),
+        ]);
+        let apart = Polyline::new(vec![Point::new(1.0, 0.0, 0.0), Point::new(2.0, 0.0, 0.0)]);
+        let zigzag_pieces = zigzag.split_by_plane(&plane, Tolerance::ABSOLUTE);
+        let through_pieces = through.split_by_plane(&plane, Tolerance::ABSOLUTE);
+        let along_pieces = along.split_by_plane(&plane, Tolerance::ABSOLUTE);
+        let loop_pieces = looped.split_by_plane(&plane, Tolerance::ABSOLUTE);
+        let loose = near.split_by_plane(&shifted, 0.125);
+        let exact = near.split_by_plane(&shifted, 0.0);
+        let apart_pieces = apart.split_by_plane(&plane, Tolerance::ABSOLUTE);
+        let mut length = 0.0;
+
+        for piece in &zigzag_pieces {
+            length += piece.length();
+        }
+
+        MINI_CHECK!(zigzag_pieces.len() == 3);
+        MINI_CHECK!(zigzag_pieces[1].point_count() == 3);
+        MINI_CHECK!(zigzag_pieces[1].get_point(2).unwrap() == Point::new(0.0, 1.0, 0.0));
+        MINI_CHECK!(TOLERANCE.is_close(length, zigzag.length()));
+        MINI_CHECK!(through_pieces.len() == 2);
+        MINI_CHECK!(through_pieces[0].point_count() == 2);
+        MINI_CHECK!(through_pieces[1].get_point(0).unwrap() == Point::new(0.0, 0.0, 0.0));
+        MINI_CHECK!(along_pieces.len() == 2);
+        MINI_CHECK!(along_pieces[0].point_count() == 3);
+        MINI_CHECK!(along_pieces[1].get_point(0).unwrap() == Point::new(0.0, 1.0, 0.0));
+        MINI_CHECK!(loop_pieces.len() == 2);
+        MINI_CHECK!(loop_pieces[0].point_count() == 4);
+        MINI_CHECK!(loop_pieces[0].get_point(0).unwrap() == Point::new(0.0, 2.0, 0.0));
+        MINI_CHECK!(loop_pieces[1].get_point(3).unwrap() == Point::new(0.0, 2.0, 0.0));
+        MINI_CHECK!(loose[0].get_point(1).unwrap() == Point::new(2.125, 1.0, 0.0));
+        MINI_CHECK!(exact[0].get_point(1).unwrap() == Point::new(2.0, 8.0 / 9.0, 0.0));
+        MINI_CHECK!(apart_pieces.len() == 1);
+        MINI_CHECK!(apart_pieces[0] == apart);
+    })
+}
+
+REGISTER_MINI_TEST!(
+    "Polyline",
+    "Split By Plane",
+    crate::polyline_test::run_polyline_split_by_plane
+);
+
+pub fn run_polyline_cut_by_plane() -> TestResult {
+    MINI_TEST!("Cut By Plane", {
+        use crate::Plane;
+        use crate::Point;
+        use crate::Polyline;
+        use crate::Vector;
+
+        let plane =
+            Plane::from_point_normal(Point::new(0.0, 0.0, 0.0), Vector::new(1.0, 0.0, 0.0), None);
+        let meander = Polyline::new(vec![
+            Point::new(-1.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(1.0, 1.0, 0.0),
+            Point::new(-1.0, 1.0, 0.0),
+            Point::new(-1.0, 2.0, 0.0),
+            Point::new(1.0, 2.0, 0.0),
+        ]);
+        let looped = Polyline::new(vec![
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(1.0, 2.0, 0.0),
+            Point::new(-1.0, 2.0, 0.0),
+            Point::new(-1.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+        ]);
+        let touch = Polyline::new(vec![
+            Point::new(-1.0, 0.0, 0.0),
+            Point::new(1e-10, 1.0, 0.0),
+            Point::new(-1.0, 2.0, 0.0),
+        ]);
+        let positive = meander.cut_by_plane(&plane, Some(true), Tolerance::ABSOLUTE);
+        let negative = meander.cut_by_plane(&plane, Some(false), Tolerance::ABSOLUTE);
+        let middle = meander.cut_by_plane(&plane, None, Tolerance::ABSOLUTE);
+        let seam = looped.cut_by_plane(&plane, Some(true), Tolerance::ABSOLUTE);
+        let touched = touch.cut_by_plane(&plane, Some(true), Tolerance::ABSOLUTE);
+
+        MINI_CHECK!(positive.point_count() == 4);
+        MINI_CHECK!(positive.get_point(0).unwrap() == Point::new(0.0, 0.0, 0.0));
+        MINI_CHECK!(positive.get_point(3).unwrap() == Point::new(0.0, 1.0, 0.0));
+        MINI_CHECK!(negative.point_count() == 2);
+        MINI_CHECK!(negative.get_point(1).unwrap() == Point::new(0.0, 0.0, 0.0));
+        MINI_CHECK!(middle.point_count() == 4);
+        MINI_CHECK!(seam.point_count() == 4);
+        MINI_CHECK!(seam.get_point(0).unwrap() == Point::new(0.0, 0.0, 0.0));
+        MINI_CHECK!(seam.get_point(3).unwrap() == Point::new(0.0, 2.0, 0.0));
+        MINI_CHECK!(touched.point_count() == 0);
+    })
+}
+
+REGISTER_MINI_TEST!(
+    "Polyline",
+    "Cut By Plane",
+    crate::polyline_test::run_polyline_cut_by_plane
 );
 
 pub fn run_polyline_trimmed_alike() -> TestResult {

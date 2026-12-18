@@ -507,6 +507,60 @@ pub fn run_boolean_polyline_regions_orientation() -> TestResult {
     })
 }
 
+pub fn run_boolean_polyline_compute_union() -> TestResult {
+    MINI_TEST!("Compute Union", {
+        use crate::BooleanPolyline;
+        use crate::Point;
+        use crate::Polyline;
+        use crate::Vector;
+
+        let a = Polyline::rectangle(
+            &Point::new(0.0, 0.0, 0.0),
+            &Vector::new(1.0, 0.0, 0.0),
+            &Vector::new(0.0, 1.0, 0.0),
+            2.0,
+            2.0,
+            true,
+        );
+        let b = Polyline::rectangle(
+            &Point::new(1.0, 1.0, 0.0),
+            &Vector::new(1.0, 0.0, 0.0),
+            &Vector::new(0.0, 1.0, 0.0),
+            2.0,
+            2.0,
+            true,
+        );
+        let outer = Polyline::rectangle(
+            &Point::new(0.0, 0.0, 0.0),
+            &Vector::new(1.0, 0.0, 0.0),
+            &Vector::new(0.0, 1.0, 0.0),
+            10.0,
+            10.0,
+            true,
+        );
+        let inner = Polyline::rectangle(
+            &Point::new(3.0, 3.0, 0.0),
+            &Vector::new(1.0, 0.0, 0.0),
+            &Vector::new(0.0, 1.0, 0.0),
+            4.0,
+            4.0,
+            true,
+        );
+        let merged = BooleanPolyline::compute_union(&[a.clone(), b, a]);
+        let frame = BooleanPolyline::compute_union(&[outer.clone(), inner.reversed()]);
+        let filled = BooleanPolyline::compute_union(&[outer, inner.clone()]);
+        let turned = BooleanPolyline::compute_union(&[inner.reversed()]);
+
+        MINI_CHECK!(merged.len() == 1);
+        MINI_CHECK!(merged[0].is_closed());
+        MINI_CHECK!((merged[0].area() - 7.0).abs() < 1e-6);
+        MINI_CHECK!(frame.len() == 2);
+        MINI_CHECK!(filled.len() == 1);
+        MINI_CHECK!((filled[0].area() - 100.0).abs() < 1e-6);
+        MINI_CHECK!(turned.len() == 1);
+    })
+}
+
 pub fn run_boolean_polyline_open_horizontal_line_vs_unit_square() -> TestResult {
     MINI_TEST!("Horizontal Line Vs Unit Square", {
         use crate::BooleanPolyline;
@@ -652,6 +706,11 @@ REGISTER_MINI_TEST!(
     "Boolean Polyline",
     "Regions Orientation",
     crate::boolean_polyline_test::run_boolean_polyline_regions_orientation
+);
+REGISTER_MINI_TEST!(
+    "Boolean Polyline",
+    "Compute Union",
+    crate::boolean_polyline_test::run_boolean_polyline_compute_union
 );
 REGISTER_MINI_TEST!(
     "Boolean Polyline Open",
