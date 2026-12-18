@@ -172,6 +172,7 @@ pub use objects::Objects;
 pub use plane::Plane;
 pub use point::Point;
 pub use pointcloud::PointCloud;
+pub use polyline::OffsetJoin;
 pub use polyline::Polyline;
 pub use primitives::Primitives;
 pub use quaternion::Quaternion;

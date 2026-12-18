@@ -2912,6 +2912,47 @@ impl BooleanPolyline {
         })
     }
 
+    /// Compute the nonzero union of closed rings in xy taken with their own orientation, a point inside when their winding numbers do not sum to zero; returns closed rings, outer counter-clockwise and holes clockwise.
+    pub fn compute_union(rings: &[Polyline]) -> Vec<Polyline> {
+        let mut flat = Vec::new();
+        let mut coords = Vec::new();
+
+        for ring in rings {
+            let count = v_strip_closing(&ring.coords, ring.coords.len() / 3);
+
+            if count < 3 {
+                continue;
+            }
+
+            flat.push(ring.coords[..count * 3].to_vec());
+            coords.extend_from_slice(&ring.coords[..count * 3]);
+        }
+
+        let bool_scale = v_bool_scale(&coords, coords.len() / 3, &[], 0);
+
+        SCRATCH.with(|cell| {
+            let sc = &mut *cell.borrow_mut();
+            sc.reset(coords.len() / 3);
+
+            for ring in &flat {
+                v_add_path_from_doubles(sc, ring, ring.len() / 3, 0, bool_scale);
+            }
+
+            if !v_execute_internal(sc, 1) {
+                return vec![];
+            }
+
+            let mut result = v_extract(sc, 1.0 / bool_scale);
+
+            for ring in result.iter_mut() {
+                let first = ring.get_point(0).unwrap();
+                ring.add_point(first);
+            }
+
+            result
+        })
+    }
+
     /// Return the number of output points of compute without building polylines.
     pub fn compute_count(a: &Polyline, b: &Polyline, clip_type: i32) -> i32 {
         let ca = &a.coords;

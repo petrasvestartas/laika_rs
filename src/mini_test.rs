@@ -1486,6 +1486,16 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
         },
         RegisteredTest {
             group: "Polyline",
+            name: "Offset",
+            func: run_polyline_offset,
+        },
+        RegisteredTest {
+            group: "Polyline",
+            name: "Offset Regions",
+            func: run_polyline_offset_regions,
+        },
+        RegisteredTest {
+            group: "Polyline",
             name: "Is Visible Round Trip",
             func: run_polyline_is_visible_round_trip,
         },
@@ -1528,6 +1538,16 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "Polyline",
             name: "Trimmed",
             func: run_polyline_trimmed,
+        },
+        RegisteredTest {
+            group: "Polyline",
+            name: "Split By Plane",
+            func: run_polyline_split_by_plane,
+        },
+        RegisteredTest {
+            group: "Polyline",
+            name: "Cut By Plane",
+            func: run_polyline_cut_by_plane,
         },
         RegisteredTest {
             group: "Polyline",
@@ -5665,6 +5685,11 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "Boolean Polyline",
             name: "Regions Orientation",
             func: run_boolean_polyline_regions_orientation,
+        },
+        RegisteredTest {
+            group: "Boolean Polyline",
+            name: "Compute Union",
+            func: run_boolean_polyline_compute_union,
         },
         // Boolean Polyline Open tests
         RegisteredTest {

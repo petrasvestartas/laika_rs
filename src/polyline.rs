@@ -236,6 +236,14 @@ fn mapbox_polylabel(polygon: &[Vec<[f64; 2]>], precision: f64) -> [f64; 3] {
     [best.cx, best.cy, best.d]
 }
 
+/// Corner style of planar offsets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffsetJoin {
+    Miter, // Sharp corner, squared off beyond the miter limit.
+    Round, // Circular arc.
+    Bevel, // Straight cut.
+}
+
 /// A polyline stored as flat coordinates [x0, y0, z0, x1, y1, z1, ...] with a lazily computed plane.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename = "Polyline")]
@@ -1142,52 +1150,145 @@ impl Polyline {
         Polyline::new(Self::simplify_points(&self.get_points(), tolerance))
     }
 
-    /// Return the part on one side of plane; flip picks the normal side, unset keeps the arc-length midpoint side.
-    pub fn cut_by_plane(&self, plane: &Plane, flip: Option<bool>) -> Self {
-        let n = self.point_count();
+    /// Return the pieces between the crossings of plane in traversal order, vertices within tolerance of it on the plane; a closed loop joins the piece across its seam.
+    pub fn split_by_plane(&self, plane: &Plane, tolerance: f64) -> Vec<Polyline> {
+        let points = self.get_points();
+        let n = points.len();
 
         if n < 2 {
-            return self.duplicate();
+            return vec![self.duplicate()];
         }
 
-        let normal = plane.z_axis();
-        let origin = plane.origin();
-        let keep_sign = match flip {
-            Some(true) => 1.0,
-            Some(false) => -1.0,
-            None if normal.dot(&(&self.point_at_length(self.length() * 0.5) - &origin)) >= 0.0 => {
-                1.0
+        let mut distances = Vec::new();
+        let mut sides = Vec::new();
+
+        for point in &points {
+            let distance = plane.signed_distance(point);
+            distances.push(distance);
+
+            if distance > tolerance {
+                sides.push(1);
+            } else if distance < -tolerance {
+                sides.push(-1);
+            } else {
+                sides.push(0);
             }
-            None => -1.0,
-        };
+        }
+
+        let closed = self.is_closed();
+        let mut order = Vec::new();
+
+        for i in 0..n {
+            order.push(i);
+        }
+
+        if closed {
+            let mut first = 0;
+
+            while first < n && sides[first] == 0 {
+                first += 1;
+            }
+
+            if first == n {
+                return vec![self.duplicate()];
+            }
+
+            order.clear();
+
+            for i in first..n - 1 {
+                order.push(i);
+            }
+
+            for i in 0..=first {
+                order.push(i);
+            }
+        }
+
+        let mut pieces: Vec<Vec<Point>> = Vec::new();
+        let mut piece = vec![points[order[0]].clone()];
+        let mut previous = sides[order[0]];
+
+        for k in 0..order.len() - 1 {
+            let i = order[k];
+            let j = order[k + 1];
+
+            if sides[j] != 0 && previous != 0 && sides[j] != previous {
+                let mut cut = points[i].clone();
+
+                if sides[i] != 0 {
+                    cut = &points[i]
+                        + &(&(&points[j] - &points[i])
+                            * (distances[i] / (distances[i] - distances[j])));
+                    piece.push(cut.clone());
+                }
+
+                pieces.push(piece);
+                piece = vec![cut];
+            }
+
+            piece.push(points[j].clone());
+
+            if sides[j] != 0 {
+                previous = sides[j];
+            }
+        }
+
+        if pieces.is_empty() {
+            return vec![self.duplicate()];
+        }
+
+        if closed {
+            piece.pop();
+            piece.extend(pieces[0].iter().cloned());
+            pieces[0] = piece;
+        } else {
+            pieces.push(piece);
+        }
 
         let mut result = Vec::new();
 
-        for i in 0..n - 1 {
-            let a = self.point(i);
-            let b = self.point(i + 1);
-            let da = normal.dot(&(&a - &origin));
-            let db = normal.dot(&(&b - &origin));
+        for part in pieces {
+            result.push(Polyline::new(part));
+        }
 
-            if da * keep_sign >= 0.0 {
-                result.push(a.clone());
+        result
+    }
+
+    /// Return the first split_by_plane piece on the kept side, never joining separate runs; flip picks the normal side, unset the arc-length midpoint side.
+    pub fn cut_by_plane(&self, plane: &Plane, flip: Option<bool>, tolerance: f64) -> Self {
+        if self.point_count() < 2 {
+            return self.duplicate();
+        }
+
+        let mut keep_sign = 1.0;
+
+        if flip == Some(false) {
+            keep_sign = -1.0;
+        }
+
+        if flip.is_none()
+            && plane.signed_distance(&self.point_at_length(self.length() * 0.5)) < -tolerance
+        {
+            keep_sign = -1.0;
+        }
+
+        for piece in self.split_by_plane(plane, tolerance) {
+            let mut side = 0.0;
+
+            for point in piece.get_points() {
+                side = plane.signed_distance(&point);
+
+                if side.abs() > tolerance {
+                    break;
+                }
             }
 
-            if (da > 0.0) != (db > 0.0) {
-                result.push(&a + &(&(&b - &a) * (da / (da - db))));
+            if side.abs() <= tolerance || side * keep_sign > 0.0 {
+                return piece;
             }
         }
 
-        let last = self.point(n - 1);
-
-        if normal.dot(&(&last - &origin)) * keep_sign >= 0.0 {
-            result.push(last);
-        }
-
-        let mut cut = Polyline::new(result);
-        cut.remove_consecutive_duplicates(1e-6);
-
-        cut
+        Polyline::default()
     }
 
     /// Return the loop closed with side i moved right of its direction in xy by distances[i], outwards for a counter-clockwise loop; corners mitred, the larger distance where two sides are parallel; empty for fewer than three corners or distances than sides.
@@ -1294,6 +1395,133 @@ impl Polyline {
         Some(Polyline::new(result))
     }
 
+    /// Return offset_regions of this closed loop, or for an open polyline the band within distance of it in xy, ends round for a round join and flat otherwise.
+    pub fn offset(
+        &self,
+        distance: f64,
+        join: OffsetJoin,
+        tolerance: f64,
+        miter_limit: f64,
+    ) -> Vec<Polyline> {
+        if self.is_closed() {
+            return Polyline::offset_regions(
+                std::slice::from_ref(self),
+                distance,
+                join,
+                tolerance,
+                miter_limit,
+            );
+        }
+
+        let mut flat = Vec::new();
+
+        for point in self.get_points() {
+            flat.push(Point::new(point[0], point[1], 0.0));
+        }
+
+        let mut path = Polyline::new(flat);
+        path.remove_consecutive_duplicates(Tolerance::ABSOLUTE);
+        let points = path.get_points();
+        let n = points.len();
+
+        if n < 2 || distance == 0.0 {
+            return Vec::new();
+        }
+
+        let radius = distance.abs();
+        let mut backward = points.clone();
+        backward.reverse();
+        let mut pieces = Vec::new();
+        offset_pieces(
+            &points,
+            false,
+            radius,
+            join,
+            tolerance,
+            miter_limit,
+            &mut pieces,
+        );
+        offset_pieces(
+            &backward,
+            false,
+            radius,
+            join,
+            tolerance,
+            miter_limit,
+            &mut pieces,
+        );
+
+        if join == OffsetJoin::Round {
+            pieces.push(offset_cap(&points[0], &points[1], radius, tolerance));
+            pieces.push(offset_cap(
+                &points[n - 1],
+                &points[n - 2],
+                radius,
+                tolerance,
+            ));
+        }
+
+        let mut result = crate::boolean_polyline::BooleanPolyline::compute_union(&pieces);
+
+        for ring in result.iter_mut() {
+            *ring = offset_clean(ring);
+        }
+
+        result
+    }
+
+    /// Return the closed rings in xy, outer counter-clockwise and holes clockwise, of the region of closed rings grown by distance or shrunk when negative; round arcs deviate at most tolerance, miters reach at most miter_limit times distance.
+    pub fn offset_regions(
+        rings: &[Polyline],
+        distance: f64,
+        join: OffsetJoin,
+        tolerance: f64,
+        miter_limit: f64,
+    ) -> Vec<Polyline> {
+        let mut closed = Vec::new();
+
+        for ring in rings {
+            if ring.is_closed() && ring.point_count() > 3 {
+                closed.push(ring.clone());
+            }
+        }
+
+        let regions = crate::boolean_polyline::BooleanPolyline::compute_regions(&closed, &[], 1);
+
+        if regions.is_empty() || distance == 0.0 {
+            return regions;
+        }
+
+        let radius = distance.abs();
+        let mut result;
+
+        if distance > 0.0 {
+            let mut pieces = regions.clone();
+
+            for ring in &regions {
+                offset_pieces(
+                    &ring.open_points(),
+                    true,
+                    radius,
+                    join,
+                    tolerance,
+                    miter_limit,
+                    &mut pieces,
+                );
+            }
+
+            result = crate::boolean_polyline::BooleanPolyline::compute_union(&pieces);
+        } else {
+            result = offset_inset(&regions, radius, join, tolerance, miter_limit);
+        }
+
+        for ring in result.iter_mut() {
+            *ring = offset_clean(ring);
+        }
+
+        result
+    }
+
     /// Return a copy with the first point pushed out by start and the last by end along their segments.
     pub fn extended(&self, start: f64, end: f64) -> Polyline {
         let mut points = self.get_points();
@@ -1314,9 +1542,293 @@ impl Polyline {
         let middle = self.center();
 
         self.extended(extension, extension)
-            .cut_by_plane(plane0, Some(plane0.signed_distance(&middle) >= 0.0))
-            .cut_by_plane(plane1, Some(plane1.signed_distance(&middle) >= 0.0))
+            .cut_by_plane(
+                plane0,
+                Some(plane0.signed_distance(&middle) >= 0.0),
+                Tolerance::ABSOLUTE,
+            )
+            .cut_by_plane(
+                plane1,
+                Some(plane1.signed_distance(&middle) >= 0.0),
+                Tolerance::ABSOLUTE,
+            )
     }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Offset helpers
+// ═══════════════════════════════════════════════════════════════════════════
+/// Return points as a closed counter-clockwise ring in xy.
+fn offset_ring(mut points: Vec<Point>) -> Polyline {
+    let mut area = 0.0;
+
+    for i in 0..points.len() {
+        let a = &points[i];
+        let b = &points[(i + 1) % points.len()];
+        area += a[0] * b[1] - b[0] * a[1];
+    }
+
+    if area < 0.0 {
+        points.reverse();
+    }
+
+    points.push(points[0].clone());
+
+    Polyline::new(points)
+}
+
+/// Return the arc points from center + first * radius turning by angle to center + last * radius, chords within tolerance of the arc.
+fn offset_arc(
+    center: &Point,
+    first: &Vector,
+    last: &Vector,
+    angle: f64,
+    radius: f64,
+    tolerance: f64,
+) -> Vec<Point> {
+    let ratio = (tolerance / radius).clamp(0.0, 1.0);
+    let step = (2.0 * (1.0 - ratio).acos()).max(angle.abs() / 1024.0);
+    let count = ((angle.abs() / step).ceil() as i32).max(1);
+    let mut points = vec![center + &(first * radius)];
+
+    for k in 1..count {
+        let c = (angle * k as f64 / count as f64).cos();
+        let s = (angle * k as f64 / count as f64).sin();
+        points.push(
+            center
+                + &(&Vector::new(
+                    first[0] * c - first[1] * s,
+                    first[0] * s + first[1] * c,
+                    0.0,
+                ) * radius),
+        );
+    }
+
+    points.push(center + &(last * radius));
+
+    points
+}
+
+/// Return the piece filling the gap between the right normals before and after a left turn at corner.
+fn offset_corner(
+    corner: &Point,
+    before: &Vector,
+    after: &Vector,
+    radius: f64,
+    join: OffsetJoin,
+    tolerance: f64,
+    miter_limit: f64,
+) -> Vec<Point> {
+    let start = corner + &(before * radius);
+    let end = corner + &(after * radius);
+
+    if join == OffsetJoin::Round {
+        let angle = (before[0] * after[1] - before[1] * after[0]).atan2(before.dot(after));
+        let mut fan = vec![corner.clone()];
+        fan.extend(offset_arc(corner, before, after, angle, radius, tolerance));
+
+        return fan;
+    }
+
+    let bisector = (before + after).normalized();
+    let cosine = before.dot(&bisector);
+    let tip = corner + &(&bisector * (radius / cosine));
+
+    if join == OffsetJoin::Miter && cosine * miter_limit >= 1.0 {
+        return vec![corner.clone(), start, tip, end];
+    }
+
+    let fraction = (miter_limit - cosine) * cosine / (1.0 - cosine * cosine);
+
+    if join == OffsetJoin::Bevel || fraction <= 0.0 {
+        return vec![corner.clone(), start, end];
+    }
+
+    let start_cut = &start + &(&(&tip - &start) * fraction);
+    let end_cut = &end + &(&(&tip - &end) * fraction);
+
+    vec![corner.clone(), start, start_cut, end_cut, end]
+}
+
+/// Return the half disk closing the band at end, away from its neighbour inner.
+fn offset_cap(end: &Point, inner: &Point, radius: f64, tolerance: f64) -> Polyline {
+    let direction = (end - inner).normalized();
+    let normal = Vector::new(direction[1], -direction[0], 0.0);
+    let mut fan = vec![end.clone()];
+    fan.extend(offset_arc(end, &normal, &-&normal, PI, radius, tolerance));
+
+    offset_ring(fan)
+}
+
+/// Append the strip right of each segment of points and the corner piece where that side opens at a left turn.
+fn offset_pieces(
+    points: &[Point],
+    closed: bool,
+    radius: f64,
+    join: OffsetJoin,
+    tolerance: f64,
+    miter_limit: f64,
+    pieces: &mut Vec<Polyline>,
+) {
+    let n = points.len();
+    let mut segments = n - 1;
+
+    if closed {
+        segments = n;
+    }
+
+    let mut normals = Vec::new();
+
+    for i in 0..segments {
+        let direction = (&points[(i + 1) % n] - &points[i]).normalized();
+        normals.push(Vector::new(direction[1], -direction[0], 0.0));
+    }
+
+    for i in 0..segments {
+        let a = &points[i];
+        let b = &points[(i + 1) % n];
+        pieces.push(offset_ring(vec![
+            a.clone(),
+            a + &(&normals[i] * radius),
+            b + &(&normals[i] * radius),
+            b.clone(),
+        ]));
+    }
+
+    for i in 1..=segments {
+        let before = &normals[i - 1];
+        let after = &normals[i % segments];
+        let inside = closed || i < segments;
+
+        if inside && before[0] * after[1] - before[1] * after[0] > 0.0 {
+            pieces.push(offset_ring(offset_corner(
+                &points[i % n],
+                before,
+                after,
+                radius,
+                join,
+                tolerance,
+                miter_limit,
+            )));
+        }
+    }
+}
+
+/// Return ring without the vertices nearer than 1e-8 of its largest coordinate to the line through their neighbours.
+fn offset_clean(ring: &Polyline) -> Polyline {
+    let mut points = ring.open_points();
+    let mut extent: f64 = 1.0;
+
+    for point in &points {
+        extent = extent.max(point[0].abs()).max(point[1].abs());
+    }
+
+    let epsilon = 1e-8 * extent;
+    let sweeps = points.len();
+    let mut sweep = 0;
+    let mut changed = true;
+
+    while sweep < sweeps && changed && points.len() > 3 {
+        changed = false;
+        let mut kept: Vec<Point> = Vec::new();
+
+        for i in 0..points.len() {
+            let mut previous = points[points.len() - 1].clone();
+
+            if let Some(last) = kept.last() {
+                previous = last.clone();
+            }
+
+            let along = &points[(i + 1) % points.len()] - &previous;
+            let away = &points[i] - &previous;
+            let mut distance = away.magnitude();
+
+            if along.magnitude() > epsilon {
+                distance = (along[0] * away[1] - along[1] * away[0]).abs() / along.magnitude();
+            }
+
+            if distance < epsilon {
+                changed = true;
+            } else {
+                kept.push(points[i].clone());
+            }
+        }
+
+        if kept.len() < 3 {
+            break;
+        }
+
+        points = kept;
+        sweep += 1;
+    }
+
+    points.push(points[0].clone());
+
+    Polyline::new(points)
+}
+
+/// Return the closed rings of regions shrunk by radius: the holes of their complement in a frame grown by radius, turned.
+fn offset_inset(
+    regions: &[Polyline],
+    radius: f64,
+    join: OffsetJoin,
+    tolerance: f64,
+    miter_limit: f64,
+) -> Vec<Polyline> {
+    let first = regions[0].point(0);
+    let mut low_x = first[0];
+    let mut low_y = first[1];
+    let mut high_x = low_x;
+    let mut high_y = low_y;
+
+    for ring in regions {
+        for point in ring.get_points() {
+            low_x = low_x.min(point[0]);
+            low_y = low_y.min(point[1]);
+            high_x = high_x.max(point[0]);
+            high_y = high_y.max(point[1]);
+        }
+    }
+
+    let margin = (2.0 + miter_limit) * radius;
+    let low = Point::new(low_x - margin, low_y - margin, 0.0);
+    let high = Point::new(high_x + margin, high_y + margin, 0.0);
+    let right = Point::new(high[0], low[1], 0.0);
+    let left = Point::new(low[0], high[1], 0.0);
+    let mut pieces = vec![offset_ring(vec![low, right, high, left])];
+
+    for ring in regions {
+        let turned = ring.reversed();
+        pieces.push(turned.clone());
+        offset_pieces(
+            &turned.open_points(),
+            true,
+            radius,
+            join,
+            tolerance,
+            miter_limit,
+            &mut pieces,
+        );
+    }
+
+    let complement = crate::boolean_polyline::BooleanPolyline::compute_union(&pieces);
+    let mut frame = 0;
+
+    for i in 1..complement.len() {
+        if complement[i].area() > complement[frame].area() {
+            frame = i;
+        }
+    }
+
+    let mut result = Vec::new();
+
+    for (i, ring) in complement.iter().enumerate() {
+        if i != frame {
+            result.push(ring.reversed());
+        }
+    }
+
+    result
 }
 
 impl Default for Polyline {
