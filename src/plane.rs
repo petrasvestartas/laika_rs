@@ -622,6 +622,137 @@ impl Plane {
         dist0 < tol && dist1 < tol
     }
 
+    /// Frame of the points: x toward the point farthest from the first, z normal to the point farthest from that line; None when they lie within tolerance of a line.
+    fn planar_frame(points: &[Point], tolerance: f64) -> Option<(Vector, Vector, Vector)> {
+        let mut far = 0;
+
+        for i in 1..points.len() {
+            if (&points[i] - &points[0]).magnitude() > (&points[far] - &points[0]).magnitude() {
+                far = i;
+            }
+        }
+
+        let baseline = &points[far] - &points[0];
+        let length = baseline.magnitude();
+
+        if length <= tolerance {
+            return None;
+        }
+
+        let mut apex = 0;
+        let mut height = 0.0;
+
+        for i in 1..points.len() {
+            let distance = baseline.cross(&(&points[i] - &points[0])).magnitude() / length;
+
+            if distance > height {
+                apex = i;
+                height = distance;
+            }
+        }
+
+        if height <= tolerance {
+            return None;
+        }
+
+        let x_axis = &baseline / length;
+        let mut z_axis = baseline.cross(&(&points[apex] - &points[0]));
+        z_axis.normalize_self();
+        let mut y_axis = z_axis.cross(&x_axis);
+        y_axis.normalize_self();
+
+        Some((x_axis, y_axis, z_axis))
+    }
+
+    /// Half the spread of the point distances along normal from origin, and their middle.
+    fn planar_spread(points: &[Point], origin: &Point, normal: &Vector) -> (f64, f64) {
+        let mut low: f64 = 0.0;
+        let mut high: f64 = 0.0;
+
+        for point in points {
+            let distance = (point - origin).dot(normal);
+            low = low.min(distance);
+            high = high.max(distance);
+        }
+
+        ((high - low) * 0.5, (high + low) * 0.5)
+    }
+
+    /// Normal of the least-squares plane z = a x + b y + c through the points in the frame.
+    fn planar_fit(
+        points: &[Point],
+        origin: &Point,
+        x_axis: &Vector,
+        y_axis: &Vector,
+        z_axis: &Vector,
+    ) -> Vector {
+        let n = points.len() as f64;
+        let mut mx = 0.0;
+        let mut my = 0.0;
+        let mut mz = 0.0;
+
+        for point in points {
+            mx += (point - origin).dot(x_axis) / n;
+            my += (point - origin).dot(y_axis) / n;
+            mz += (point - origin).dot(z_axis) / n;
+        }
+
+        let mut sxx = 0.0;
+        let mut sxy = 0.0;
+        let mut syy = 0.0;
+        let mut sxz = 0.0;
+        let mut syz = 0.0;
+
+        for point in points {
+            let x = (point - origin).dot(x_axis) - mx;
+            let y = (point - origin).dot(y_axis) - my;
+            let z = (point - origin).dot(z_axis) - mz;
+            sxx += x * x;
+            sxy += x * y;
+            syy += y * y;
+            sxz += x * z;
+            syz += y * z;
+        }
+
+        let determinant = sxx * syy - sxy * sxy;
+        let a = (sxz * syy - syz * sxy) / determinant;
+        let b = (syz * sxx - sxz * sxy) / determinant;
+        let mut normal = &(z_axis - &(x_axis * a)) - &(y_axis * b);
+        normal.normalize_self();
+
+        normal
+    }
+
+    /// Return whether every point lies within tolerance of one plane, writing the centred or best-fit plane when the points span one.
+    pub fn is_planar(points: &[Point], tolerance: f64, plane: Option<&mut Plane>) -> bool {
+        if points.len() < 3 {
+            return true;
+        }
+
+        let (mut x_axis, mut y_axis, mut z_axis) = match Self::planar_frame(points, tolerance) {
+            Some(frame) => frame,
+            None => return true,
+        };
+        let mut spread = Self::planar_spread(points, &points[0], &z_axis);
+
+        if spread.0 > tolerance {
+            for _ in 0..3 {
+                z_axis = Self::planar_fit(points, &points[0], &x_axis, &y_axis, &z_axis);
+                y_axis = z_axis.cross(&x_axis);
+                y_axis.normalize_self();
+                x_axis = y_axis.cross(&z_axis);
+            }
+
+            spread = Self::planar_spread(points, &points[0], &z_axis);
+        }
+
+        if let Some(plane) = plane {
+            *plane = Plane::from_frame(&points[0] + &z_axis * spread.1, x_axis, y_axis, z_axis);
+        }
+
+        spread.0 <= tolerance
+    }
+
     /// Return a copy moved along z by distance.
     pub fn translate_by_normal(&self, distance: f64) -> Plane {
         let mut normal = self._z_axis.clone();

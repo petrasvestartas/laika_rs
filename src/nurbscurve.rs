@@ -598,35 +598,13 @@ impl NurbsCurve {
             return true;
         }
 
-        let p0 = self.get_cv(0).unwrap_or_default();
-        let p1 = self.get_cv(self.m_cv_count / 2).unwrap_or_default();
-        let p2 = self.get_cv(self.m_cv_count - 1).unwrap_or_default();
-        let v1 = &p1 - &p0;
-        let v2 = &p2 - &p0;
-        let mut normal = v1.cross(&v2);
-
-        if normal.magnitude() < tolerance {
-            return true;
-        }
+        let mut points = Vec::new();
 
         for i in 0..self.m_cv_count {
-            let p = self.get_cv(i).unwrap_or_default();
-            let v = &p - &p0;
-
-            if v.dot(&normal).abs() / normal.magnitude() > tolerance {
-                return false;
-            }
+            points.push(self.get_cv(i).unwrap_or_default());
         }
 
-        if let Some(plane) = plane {
-            normal.normalize_self();
-
-            let mut x_axis = v1.clone();
-            x_axis.normalize_self();
-            *plane = Plane::new(p0, x_axis.clone(), normal.cross(&x_axis));
-        }
-
-        true
+        Plane::is_planar(&points, tolerance, plane)
     }
 
     /// Return whether the curve is planar and equidistant from one center, plane written when given.

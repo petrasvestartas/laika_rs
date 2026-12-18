@@ -478,6 +478,53 @@ pub fn run_nurbscurve_attributes() -> TestResult {
     })
 }
 
+pub fn run_nurbscurve_is_planar() -> TestResult {
+    MINI_TEST!("Is Planar", {
+        use crate::NurbsCurve;
+        use crate::Plane;
+        use crate::Point;
+
+        let twisted = NurbsCurve::create(
+            false,
+            3,
+            &[
+                Point::new(0.0, 0.0, 0.0),
+                Point::new(1.0, 1.0, 0.0),
+                Point::new(2.0, 0.0, 0.0),
+                Point::new(3.0, 0.0, 1.0),
+                Point::new(4.0, 0.0, 0.0),
+            ],
+        );
+        let flat = NurbsCurve::create(
+            false,
+            3,
+            &[
+                Point::new(0.0, 0.0, 1.0),
+                Point::new(1.0, 1.0, 2.0),
+                Point::new(2.0, 0.0, 1.0),
+                Point::new(3.0, -1.0, 0.0),
+                Point::new(4.0, 0.0, 1.0),
+            ],
+        );
+        let straight = NurbsCurve::create(
+            false,
+            2,
+            &[
+                Point::new(0.0, 0.0, 0.0),
+                Point::new(1.0, 2.0, 3.0),
+                Point::new(2.0, 4.0, 6.0),
+            ],
+        );
+        let mut plane = Plane::xy_plane();
+
+        MINI_CHECK!(!twisted.is_planar(None, Some(0.01)));
+        MINI_CHECK!(flat.is_planar(Some(&mut plane), Some(1e-9)));
+        MINI_CHECK!(TOLERANCE.is_close(plane.z_axis()[1].abs(), plane.z_axis()[2].abs()));
+        MINI_CHECK!(TOLERANCE.is_close(plane.z_axis()[0], 0.0));
+        MINI_CHECK!(straight.is_planar(None, Some(1e-9)));
+    })
+}
+
 pub fn run_nurbscurve_conversions() -> TestResult {
     MINI_TEST!("Conversions", {
         use crate::NurbsCurve;
@@ -1176,6 +1223,11 @@ REGISTER_MINI_TEST!(
     "NurbsCurve",
     "Attributes",
     crate::nurbscurve_test::run_nurbscurve_attributes
+);
+REGISTER_MINI_TEST!(
+    "NurbsCurve",
+    "Is Planar",
+    crate::nurbscurve_test::run_nurbscurve_is_planar
 );
 REGISTER_MINI_TEST!(
     "NurbsCurve",

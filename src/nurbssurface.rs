@@ -710,45 +710,15 @@ impl NurbsSurface {
             return false;
         }
 
-        let p0 = self.get_cv(0, 0).unwrap_or_default();
-        let mut va = Vector::new(0.0, 0.0, 0.0);
-        let mut normal = Vector::new(0.0, 0.0, 0.0);
+        let mut points = Vec::new();
 
         for i in 0..self.m_cv_count[0] {
             for j in 0..self.m_cv_count[1] {
-                let p = self.get_cv(i, j).unwrap_or_default();
-                let v = &p - &p0;
-
-                if va.magnitude() < 1e-14 {
-                    va = v;
-                } else if normal.magnitude() < 1e-14 {
-                    normal = va.cross(&v);
-                }
+                points.push(self.get_cv(i, j).unwrap_or_default());
             }
         }
 
-        if normal.magnitude() < 1e-14 {
-            return true;
-        }
-
-        normal = &normal / normal.magnitude();
-
-        for i in 0..self.m_cv_count[0] {
-            for j in 0..self.m_cv_count[1] {
-                let p = self.get_cv(i, j).unwrap_or_default();
-                let v = &p - &p0;
-
-                if v.dot(&normal).abs() > tolerance {
-                    return false;
-                }
-            }
-        }
-
-        if let Some(plane) = plane {
-            *plane = Plane::from_point_normal(p0, normal, None);
-        }
-
-        true
+        Plane::is_planar(&points, tolerance, plane)
     }
 
     /// Return whether a clamped side collapses to one point; side: 0 south (v0), 1 east (u1), 2 north (v1), 3 west (u0).
