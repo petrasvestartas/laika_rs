@@ -3545,12 +3545,8 @@ pub fn run_session_checkpoint_tags() -> TestResult {
             definitions: Some(Default::default()),
             ..Default::default()
         };
-        let root = proto::Tree {
-            root: Some(Default::default()),
-            ..Default::default()
-        };
-        let children = proto::TreeNode {
-            children: vec![Default::default()],
+        let nodes = proto::Tree {
+            nodes: vec![Default::default()],
             ..Default::default()
         };
         let lists = [
@@ -3612,8 +3608,7 @@ pub fn run_session_checkpoint_tags() -> TestResult {
             tree.encode_to_vec(),
             graph.encode_to_vec(),
             definitions.encode_to_vec(),
-            root.encode_to_vec(),
-            children.encode_to_vec(),
+            nodes.encode_to_vec(),
         ];
 
         for list in &lists {
@@ -3631,12 +3626,11 @@ pub fn run_session_checkpoint_tags() -> TestResult {
         let mut tags = [0; 13];
 
         for (i, tag) in tags.iter_mut().enumerate() {
-            *tag = fields[6 + i];
+            *tag = fields[5 + i];
         }
 
         MINI_CHECK!(TAGS.sections == sections);
-        MINI_CHECK!(TAGS.root == fields[4]);
-        MINI_CHECK!(TAGS.children == fields[5]);
+        MINI_CHECK!(TAGS.nodes == fields[4]);
         MINI_CHECK!(TAGS.lists == tags);
     })
 }
@@ -4339,6 +4333,298 @@ pub fn run_session_set_node_color_descendants() -> TestResult {
     })
 }
 
+pub fn run_session_instances_of_index() -> TestResult {
+    MINI_TEST!("Instances Of Index", {
+        use crate::Geometry;
+        use crate::InstanceRef;
+        use crate::Point;
+        use crate::Session;
+        use crate::Xform;
+        use std::rc::Rc;
+
+        let mut session = Session::default();
+        let definition =
+            session.add_definition(Geometry::Point(Rc::new(Point::new(0.0, 0.0, 0.0))));
+        let first = InstanceRef::new(&definition, Xform::identity());
+        let second = InstanceRef::new(&definition, Xform::identity());
+        let point = Point::new(1.0, 0.0, 0.0);
+        let (first_guid, second_guid, point_guid) = (
+            first.guid().to_string(),
+            second.guid().to_string(),
+            point.guid().to_string(),
+        );
+        session.add_instance(first, Xform::identity(), None);
+        session.add_instance(second, Xform::identity(), None);
+        session.add_point(point, None);
+        session.begin("convert");
+        session.to_instance(&point_guid, &definition, Xform::identity());
+        session.commit();
+        let converted = session.instances_of(&definition);
+        session.undo();
+        let undone = session.instances_of(&definition);
+        session.redo();
+        let refused = !session.remove_definition(&definition);
+        session.remove_object(&first_guid);
+        session.remove_object(&second_guid);
+        session.remove_object(&point_guid);
+        let removed = session.remove_definition(&definition);
+
+        MINI_CHECK!(converted == [first_guid.clone(), second_guid.clone(), point_guid.clone()]);
+        MINI_CHECK!(undone == [first_guid.clone(), second_guid.clone()]);
+        MINI_CHECK!(refused);
+        MINI_CHECK!(removed);
+        MINI_CHECK!(session.instances_of(&definition).is_empty());
+    })
+}
+
+pub fn run_session_instances_of_scales() -> TestResult {
+    MINI_TEST!("Instances Of Scales", {
+        use crate::Geometry;
+        use crate::InstanceRef;
+        use crate::Point;
+        use crate::Session;
+        use crate::Xform;
+        use std::rc::Rc;
+
+        let mut seconds: Vec<f64> = Vec::new();
+
+        for count in [10, 20000] {
+            let mut session = Session::default();
+            let definition =
+                session.add_definition(Geometry::Point(Rc::new(Point::new(0.0, 0.0, 0.0))));
+            let other = session.add_definition(Geometry::Point(Rc::new(Point::new(1.0, 0.0, 0.0))));
+
+            for _ in 0..count {
+                session.add_instance(
+                    InstanceRef::new(&other, Xform::identity()),
+                    Xform::identity(),
+                    None,
+                );
+            }
+
+            session.add_instance(
+                InstanceRef::new(&definition, Xform::identity()),
+                Xform::identity(),
+                None,
+            );
+            let mut found = 0;
+            let start = std::time::Instant::now();
+
+            for _ in 0..200 {
+                found += session.instances_of(&definition).len()
+                    + usize::from(session.remove_definition(&definition));
+            }
+
+            seconds.push(start.elapsed().as_secs_f64());
+            MINI_CHECK!(found == 200);
+        }
+
+        MINI_CHECK!(seconds[1] < 20.0 * seconds[0] + 0.005);
+    })
+}
+
+pub fn run_session_get_children_scales() -> TestResult {
+    MINI_TEST!("Get Children Scales", {
+        use crate::Session;
+        use std::rc::Rc;
+
+        let mut seconds: Vec<f64> = Vec::new();
+
+        for count in [10, 20000] {
+            let mut session = Session::default();
+
+            for _ in 0..count {
+                session.add_group("filler");
+            }
+
+            let first = session.add_group("first");
+            let second = session.add_group("second");
+            let child = session.add_group_with("child", Some(&first));
+            let moved = child.borrow().guid().to_string();
+            let mut found = session.get_children(first.borrow().guid()).len();
+            let start = std::time::Instant::now();
+
+            for i in 0..200 {
+                let target = (if i % 2 == 0 { &second } else { &first }).borrow().guid().to_string();
+                session.add_hierarchy(&target, &moved);
+                found += session.get_children(&target).len();
+            }
+
+            seconds.push(start.elapsed().as_secs_f64());
+            MINI_CHECK!(found == 201);
+            MINI_CHECK!(
+                child
+                    .borrow()
+                    .parent()
+                    .is_some_and(|parent| Rc::ptr_eq(&parent, &first))
+            );
+        }
+
+        MINI_CHECK!(seconds[1] < 20.0 * seconds[0] + 0.005);
+    })
+}
+
+pub fn run_session_protobuf_deep_tree() -> TestResult {
+    MINI_TEST!("Protobuf Deep Tree", {
+        use crate::Point;
+        use crate::Session;
+        use crate::session::PURGE_WORK;
+
+        let mut session = Session::default();
+        let mut parent = session.tree.root().unwrap();
+
+        for i in 0..500 {
+            parent = session.add_group_with(&format!("level_{i}"), Some(&parent));
+        }
+
+        let point = Point::new(1.0, 2.0, 3.0);
+        let guid = point.guid().to_string();
+        session.add_point(point, Some(&parent));
+        let bytes = session.pb_dumps();
+        let mut written = session.checkpoint(PURGE_WORK);
+
+        while written.is_none() {
+            written = session.checkpoint(PURGE_WORK);
+        }
+
+        let loaded = Session::pb_loads(&bytes).unwrap();
+        let mut at = loaded.get_node(&guid).unwrap();
+        let mut depth = 0;
+
+        while let Some(above) = {
+            let above = at.borrow().parent();
+            above
+        } {
+            at = above;
+            depth += 1;
+        }
+
+        MINI_CHECK!(written.unwrap() == bytes);
+        MINI_CHECK!(depth == 501);
+        MINI_CHECK!(
+            loaded
+                .get_node(&guid)
+                .unwrap()
+                .borrow()
+                .parent()
+                .unwrap()
+                .borrow()
+                .name
+                == "level_499"
+        );
+        MINI_CHECK!(loaded.tree.nodes().len() == 502);
+    })
+}
+
+pub fn run_session_protobuf_version() -> TestResult {
+    MINI_TEST!("Protobuf Version", {
+        use crate::Session;
+
+        let session = Session::default();
+        let mut proto = session.to_proto();
+        let written = proto.version;
+        proto.version = Session::VERSION + 1;
+        let refused = Session::from_proto(proto).is_err();
+
+        MINI_CHECK!(written == Session::VERSION);
+        MINI_CHECK!(Session::VERSION == 1);
+        MINI_CHECK!(refused);
+    })
+}
+
+pub fn run_session_foreign_node_refused() -> TestResult {
+    MINI_TEST!("Foreign Node Refused", {
+        use crate::Color;
+        use crate::Point;
+        use crate::Session;
+        use crate::TreeNode;
+        use std::rc::Rc;
+
+        let mut session = Session::default();
+        let mut other = Session::default();
+        let group = other.add_group("group");
+        let loose = TreeNode::new("loose");
+        let point = Point::new(1.0, 2.0, 3.0);
+        let guid = point.guid().to_string();
+        session.add_point(point, Some(&group));
+        session.add(&loose, Some(&group));
+        session.add(&group, None);
+
+        MINI_CHECK!(session.get_object(&guid).is_none());
+        MINI_CHECK!(group.borrow().children().is_empty());
+        MINI_CHECK!(
+            group
+                .borrow()
+                .parent()
+                .is_some_and(|parent| Rc::ptr_eq(&parent, &other.tree.root().unwrap()))
+        );
+        MINI_CHECK!(!session.rename_node(&group, "renamed"));
+        MINI_CHECK!(!session.set_node_color(&group, Some(Color::red())));
+        MINI_CHECK!(!session.remove_group(&group));
+        MINI_CHECK!(!session.remove_group(&loose));
+        MINI_CHECK!(
+            group.borrow().name == "group"
+                && group.borrow().color.is_none()
+                && !group.borrow().is_dead()
+        );
+    })
+}
+
+pub fn run_session_xform_returns_copy() -> TestResult {
+    MINI_TEST!("Xform Returns Copy", {
+        use crate::Point;
+        use crate::Session;
+        use crate::Xform;
+
+        let mut session = Session::default();
+        let point = Point::new(0.0, 0.0, 0.0);
+        let guid = point.guid().to_string();
+        session.add_point(point, None);
+        let mut placed = Xform::translation(1.0, 0.0, 0.0);
+        session.set_xform(&guid, placed.clone());
+        session.set_xform("loose", Xform::translation(2.0, 0.0, 0.0));
+        let mut local = session.xform(&guid);
+        let mut world = session.world_xform(&guid);
+        let mut worlds = session.world_xforms();
+        placed.m[12] = 9.0;
+        local.m[12] = 9.0;
+        world.m[12] = 9.0;
+        worlds.get_mut(&guid).unwrap().m[12] = 9.0;
+        worlds.get_mut("loose").unwrap().m[12] = 9.0;
+
+        MINI_CHECK!(session.xform(&guid).m[12] == 1.0);
+        MINI_CHECK!(session.world_xform(&guid).m[12] == 1.0);
+        MINI_CHECK!(session.xform("loose").m[12] == 2.0);
+    })
+}
+
+pub fn run_session_world_xform_chain() -> TestResult {
+    MINI_TEST!("World Xform Chain", {
+        use crate::Point;
+        use crate::Session;
+        use crate::Xform;
+
+        let mut session = Session::default();
+        let mut parent = session.tree.root().unwrap();
+
+        for _ in 0..300 {
+            parent = session.add_group_with("level", Some(&parent));
+        }
+
+        let point = Point::new(0.0, 0.0, 0.0);
+        let guid = point.guid().to_string();
+        session.add_point(point, Some(&parent));
+        session.set_xform("level", Xform::translation(1.0, 0.0, 0.0));
+        session.set_xform(&guid, Xform::translation(0.0, 1.0, 0.0));
+        let world = session.world_xform(&guid);
+
+        MINI_CHECK!(world.m[12] == 300.0);
+        MINI_CHECK!(world.m[13] == 1.0);
+        MINI_CHECK!(session.world_xforms()[&guid].m == world.m);
+        MINI_CHECK!(session.world_xforms()["level"].m[12] == 300.0);
+    })
+}
+
 REGISTER_MINI_TEST!(
     "Session",
     "Constructor",
@@ -4907,4 +5193,44 @@ REGISTER_MINI_TEST!(
     "Session",
     "Set Node Color Descendants",
     crate::session_test::run_session_set_node_color_descendants
+);
+REGISTER_MINI_TEST!(
+    "Session",
+    "Instances Of Index",
+    crate::session_test::run_session_instances_of_index
+);
+REGISTER_MINI_TEST!(
+    "Session",
+    "Instances Of Scales",
+    crate::session_test::run_session_instances_of_scales
+);
+REGISTER_MINI_TEST!(
+    "Session",
+    "Get Children Scales",
+    crate::session_test::run_session_get_children_scales
+);
+REGISTER_MINI_TEST!(
+    "Session",
+    "Protobuf Deep Tree",
+    crate::session_test::run_session_protobuf_deep_tree
+);
+REGISTER_MINI_TEST!(
+    "Session",
+    "Protobuf Version",
+    crate::session_test::run_session_protobuf_version
+);
+REGISTER_MINI_TEST!(
+    "Session",
+    "Foreign Node Refused",
+    crate::session_test::run_session_foreign_node_refused
+);
+REGISTER_MINI_TEST!(
+    "Session",
+    "Xform Returns Copy",
+    crate::session_test::run_session_xform_returns_copy
+);
+REGISTER_MINI_TEST!(
+    "Session",
+    "World Xform Chain",
+    crate::session_test::run_session_world_xform_chain
 );

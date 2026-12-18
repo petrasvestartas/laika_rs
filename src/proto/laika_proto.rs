@@ -1174,6 +1174,9 @@ pub struct TreeNode {
     /// Optional display color (used for layer nodes)
     #[prost(message, optional, tag = "5")]
     pub color: ::core::option::Option<Color>,
+    /// Index of the parent in Tree.nodes; unused for the root, nodes\[0\], and in the nested form
+    #[prost(uint32, tag = "6")]
+    pub parent_index: u32,
 }
 /// Tree message representing a hierarchical tree structure
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1184,9 +1187,12 @@ pub struct Tree {
     /// Tree name
     #[prost(string, tag = "2")]
     pub name: ::prost::alloc::string::String,
-    /// Root node of the tree
+    /// Root node with nested children; only read, from files written before nodes
     #[prost(message, optional, tag = "3")]
     pub root: ::core::option::Option<TreeNode>,
+    /// Every node in preorder without children, each naming its parent by parent_index
+    #[prost(message, repeated, tag = "4")]
+    pub nodes: ::prost::alloc::vec::Vec<TreeNode>,
 }
 /// One tree node/object's local placement. Transforms live in this central Session
 /// table, but every value is LOCAL to its tree parent; geometry types carry no
@@ -1241,6 +1247,9 @@ pub struct Session {
     /// Interactions per graph edge, in edge-guid order
     #[prost(message, repeated, tag = "9")]
     pub interactions: ::prost::alloc::vec::Vec<InteractionEntry>,
+    /// Format version: 0 before it was written (nested Tree.root), 1 flat Tree.nodes
+    #[prost(uint32, tag = "10")]
+    pub version: u32,
 }
 /// Tolerance message for geometric comparisons
 #[derive(Clone, PartialEq, ::prost::Message)]

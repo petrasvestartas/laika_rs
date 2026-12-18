@@ -637,6 +637,80 @@ pub fn run_tree_dead_nodes() -> TestResult {
     })
 }
 
+pub fn run_tree_to_proto() -> TestResult {
+    MINI_TEST!("To Proto", {
+        use crate::Tree;
+        use crate::TreeNode;
+
+        let mut tree = Tree::new("flat");
+        let root = TreeNode::new("root");
+        let a = TreeNode::new("a");
+        let b = TreeNode::new("b");
+        tree.add(&root, None);
+        tree.add(&a, Some(&root));
+        tree.add(&b, Some(&root));
+        tree.add(&TreeNode::new("c"), Some(&a));
+        let proto = tree.to_proto();
+
+        MINI_CHECK!(proto.nodes.len() == 4);
+        MINI_CHECK!(proto.root.is_none());
+        MINI_CHECK!(proto.nodes[2].name == "c" && proto.nodes[2].parent_index == 1);
+        MINI_CHECK!(proto.nodes[3].name == "b" && proto.nodes[3].parent_index == 0);
+        MINI_CHECK!(proto.nodes[0].guid == root.borrow().guid());
+    })
+}
+
+pub fn run_tree_from_proto() -> TestResult {
+    MINI_TEST!("From Proto", {
+        use crate::Tree;
+        use crate::proto;
+
+        let mut proto = proto::Tree {
+            name: "nested".to_string(),
+            ..Default::default()
+        };
+        let mut root = proto::TreeNode {
+            name: "root".to_string(),
+            ..Default::default()
+        };
+        let mut child = proto::TreeNode {
+            name: "child".to_string(),
+            ..Default::default()
+        };
+        child.children.push(proto::TreeNode {
+            name: "leaf".to_string(),
+            ..Default::default()
+        });
+        root.children.push(child);
+        proto.root = Some(root);
+        let nested = Tree::from_proto(proto).unwrap();
+        let flat = Tree::from_proto(nested.to_proto()).unwrap();
+        let mut broken = nested.to_proto();
+        broken.nodes[1].parent_index = 1;
+        let refused = Tree::from_proto(broken).is_err();
+
+        MINI_CHECK!(nested.name == "nested" && nested.nodes().len() == 3);
+        MINI_CHECK!(
+            nested.root().unwrap().borrow().children()[0]
+                .borrow()
+                .children()[0]
+                .borrow()
+                .name
+                == "leaf"
+        );
+        MINI_CHECK!(flat.nodes().len() == 3);
+        MINI_CHECK!(
+            flat.root().unwrap().borrow().children()[0]
+                .borrow()
+                .children()[0]
+                .borrow()
+                .name
+                == "leaf"
+        );
+        MINI_CHECK!(refused);
+    })
+}
+
 REGISTER_MINI_TEST!(
     "TreeNode",
     "Constructor",
@@ -742,3 +816,5 @@ REGISTER_MINI_TEST!(
     crate::tree_test::run_tree_get_children_guids
 );
 REGISTER_MINI_TEST!("Tree", "Dead Nodes", crate::tree_test::run_tree_dead_nodes);
+REGISTER_MINI_TEST!("Tree", "To Proto", crate::tree_test::run_tree_to_proto);
+REGISTER_MINI_TEST!("Tree", "From Proto", crate::tree_test::run_tree_from_proto);

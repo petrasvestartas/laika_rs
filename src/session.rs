@@ -40,14 +40,13 @@ use crate::intersection::line_plane;
 use crate::intersection::ray_box;
 use crate::intersection::ray_mesh_bvh;
 use crate::objects::Component;
-use crate::tree::node_head;
-use crate::tree::node_tail;
 use serde::Deserialize;
 use serde::Serialize;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::rc::Rc;
@@ -911,7 +910,7 @@ pub const PURGE_WORK: usize = 16_384;
 
 const HEAD: usize = 0; // Checkpoint phase: the session name and guid.
 const OBJECTS: usize = 1; // Checkpoint phases 1..=13: the objects lists.
-const TREE: usize = 14; // Checkpoint phase: the tree, depth first.
+const TREE: usize = 14; // Checkpoint phase: the tree nodes in preorder.
 const VERTICES: usize = 15; // Checkpoint phase: the graph vertices.
 const EDGES: usize = 16; // Checkpoint phase: the graph edges.
 const ORDERED: usize = 17; // Checkpoint phases 17..=27: xforms in order() sequence.
@@ -924,15 +923,13 @@ const CHUNK: usize = 64 << 10; // Bytes past which a finished tree node's chunks
 /// Field numbers the checkpoint writer frames by hand, mirrored from session.proto; the tests check them against the prost messages.
 pub(crate) struct Tags {
     pub sections: [u32; 7], // Session field per section, 0 for one written framed: head, objects, tree, graph, xforms, definitions, interactions.
-    pub root: u32,          // Tree.root
-    pub children: u32,      // TreeNode.children
+    pub nodes: u32,         // Tree.nodes
     pub lists: [u32; 13],   // Objects field per COLLECTIONS entry.
 }
 
 pub(crate) const TAGS: Tags = Tags {
     sections: [0, 3, 4, 5, 0, 8, 0],
-    root: 3,
-    children: 4,
+    nodes: 4,
     lists: [3, 4, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 18],
 };
 
@@ -940,30 +937,17 @@ pub(crate) const TAGS: Tags = Tags {
 struct Frame {
     node: Rc<RefCell<TreeNode>>, // The node.
     next: usize,                 // Its next raw child.
-    chunks: Vec<Vec<u8>>,        // Its bytes so far.
-}
-
-impl Frame {
-    /// Open a node with its head bytes.
-    fn new(node: Rc<RefCell<TreeNode>>) -> Self {
-        let head = node_head(&node.borrow());
-
-        Self {
-            node,
-            next: 0,
-            chunks: vec![head],
-        }
-    }
+    index: usize,                // Its index in Tree.nodes.
 }
 
 /// A resumable protobuf writer over a session: live entries only, the layout to_proto encodes.
 struct Checkpoint {
     revision: u64,          // The revision it writes.
     phase: usize,           // The section being written.
-    cursor: usize,          // Slot or entry count in the phase.
+    cursor: usize,          // Slot or entry count in the phase, in the tree phase the nodes written.
     key: String,            // The last key or guid written.
     stack: Vec<Frame>,      // Nodes being written, root first.
-    tree: Vec<Vec<u8>>,     // The framed root, in chunks after the Tree head.
+    tree: Vec<Vec<u8>>,     // The framed tree nodes, in chunks after the Tree head.
     sections: Vec<Vec<u8>>, // The seven Session fields.
     out: Vec<u8>,           // The joined message.
     hits: usize,            // Xforms entries order() reached, every one once the rest scan is done.
@@ -986,6 +970,21 @@ impl Checkpoint {
             rest: BTreeSet::new(),
         }
     }
+}
+
+/// The column-major product a * b of two 4x4 matrices.
+fn product(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
+    let mut m = [0.0; 16];
+
+    for i in 0..4 {
+        for j in 0..4 {
+            for k in 0..4 {
+                m[j * 4 + i] += a[k * 4 + i] * b[j * 4 + k];
+            }
+        }
+    }
+
+    m
 }
 
 /// The key and length of a length-delimited protobuf field.
@@ -1161,6 +1160,12 @@ pub struct Session {
     purging: Option<usize>, // The purge phase: 0..=12 objects lists, 13..=25 definitions lists, 26 the tree; None between cycles.
     #[serde(skip)]
     writer: Option<Checkpoint>, // The checkpoint being written, stale once revision moves.
+    #[serde(skip)]
+    instances: HashMap<String, HashSet<String>>, // Live instance guids per definition guid.
+    #[serde(skip)]
+    guid_nodes: RefCell<HashMap<String, Weak<RefCell<TreeNode>>>>, // Tree node per node guid, filled on a lookup miss and checked on every read.
+    #[serde(skip)]
+    unindexed: RefCell<Vec<Weak<RefCell<TreeNode>>>>, // Nodes placed since guid_nodes was filled, indexed by the next miss.
 }
 
 impl Default for Session {
@@ -1193,6 +1198,9 @@ impl Clone for Session {
 }
 
 impl Session {
+    /// Protobuf format written: 1 stores the tree flat in Tree.nodes.
+    pub const VERSION: u32 = 1;
+
     // ═══════════════════════════════════════════════════════════════════════════
     // Constructors
     // ═══════════════════════════════════════════════════════════════════════════
@@ -1228,6 +1236,9 @@ impl Session {
             pinned: Vec::new(),
             purging: None,
             writer: None,
+            instances: HashMap::new(),
+            guid_nodes: RefCell::new(HashMap::new()),
+            unindexed: RefCell::new(Vec::new()),
         }
     }
 
@@ -1377,25 +1388,23 @@ impl Session {
             .unwrap_or_else(Xform::identity)
     }
 
-    /// The WORLD transform: the product of LOCAL transforms from the tree root through the object.
+    /// The WORLD transform: the product of LOCAL transforms from the tree root through the object, a walk up its parents that allocates nothing beyond the result; O(depth).
     pub fn world_xform(&self, guid: &str) -> Xform {
         let mut acc = self.xform(guid);
-        let Some(node) = self.get_node(guid) else {
-            return acc;
-        };
+        let mut at = self.get_node(guid).and_then(|node| node.borrow().parent());
 
-        for ancestor in node.borrow().ancestors() {
-            let name = ancestor.borrow().name.clone();
-
-            if let Some(xform) = self.xforms.get(&name) {
-                acc = xform * &acc;
+        while let Some(node) = at {
+            if let Some(xform) = self.xforms.get(node.borrow().name.as_str()) {
+                acc.m = product(&xform.m, &acc.m);
             }
+
+            at = node.borrow().parent();
         }
 
         acc
     }
 
-    /// Every object's WORLD transform, computed by multiplying LOCAL transforms down the tree.
+    /// Every object's WORLD transform, computed by multiplying LOCAL transforms down the tree; a new map per call, world_xform serves single objects.
     pub fn world_xforms(&self) -> HashMap<String, Xform> {
         let mut out: HashMap<String, Xform> = HashMap::new();
 
@@ -1403,36 +1412,55 @@ impl Session {
             return out;
         }
 
-        let mut stack: Vec<(Rc<RefCell<TreeNode>>, Xform)> = Vec::new();
+        let mut worlds: Vec<[f64; 16]> = vec![Xform::identity().m];
+        let mut stack: Vec<(Rc<RefCell<TreeNode>>, usize)> = Vec::new();
 
         if let Some(root) = self.tree.root() {
-            stack.push((root, Xform::identity()));
+            stack.push((root, 0));
         }
 
-        while let Some((node, parent_xform)) = stack.pop() {
-            let name = node.borrow().name.clone();
-            let current = match self.xforms.get(&name) {
-                Some(local) => &parent_xform * local,
-                None => parent_xform.clone(),
+        while let Some((node, parent)) = stack.pop() {
+            let node = node.borrow();
+            let current = match self.xforms.get(node.name.as_str()) {
+                Some(local) => {
+                    let world = product(&worlds[parent], &local.m);
+                    worlds.push(world);
+                    worlds.len() - 1
+                }
+                None => parent,
             };
-            out.insert(name, current.clone());
+            out.insert(node.name.clone(), Xform::from_matrix(worlds[current]));
+            let mut at = 0;
 
-            for child in node.borrow().children() {
-                stack.push((child, current.clone()));
+            while let Some(child) = node.get_child(at) {
+                if !child.borrow().is_dead() {
+                    stack.push((child, current));
+                }
+
+                at += 1;
             }
         }
 
         for (obj_guid, obj_xform) in &self.xforms {
-            out.entry(obj_guid.clone())
-                .or_insert_with(|| obj_xform.clone());
+            if !out.contains_key(obj_guid) {
+                out.insert(obj_guid.clone(), obj_xform.clone());
+            }
         }
 
         out
     }
 
-    /// Get the children of a parent GUID.
+    /// Guids of the live children of the tree node with that node guid, through the node guid index; empty when there is none.
     pub fn get_children(&self, obj_guid: &str) -> Vec<String> {
-        self.tree.get_children_guids(obj_guid)
+        let Some(node) = self._node_by_guid(obj_guid) else {
+            return Vec::new();
+        };
+        let children = node.borrow().children();
+
+        children
+            .iter()
+            .map(|child| child.borrow().guid().to_string())
+            .collect()
     }
 
     /// Get the neighbours of a GUID.
@@ -1489,17 +1517,22 @@ impl Session {
             .cloned()
     }
 
-    /// Guids of every instance of a definition, in objects.instances order.
+    /// Guids of every instance of a definition, in objects.instances order, from the per-definition index in O(k log k).
     pub fn instances_of(&self, definition_guid: &str) -> Vec<String> {
-        let mut guids = Vec::new();
+        let Some(found) = self.instances.get(definition_guid) else {
+            return Vec::new();
+        };
+        let mut slots: Vec<(usize, &String)> = Vec::new();
 
-        for instance in &self.objects.instances {
-            if instance.definition_guid == definition_guid {
-                guids.push(instance.guid().to_string());
+        for guid in found {
+            if let Some(slot) = self.objects.instances.get_slot(guid) {
+                slots.push((slot, guid));
             }
         }
 
-        guids
+        slots.sort();
+
+        slots.into_iter().map(|(_, guid)| guid.clone()).collect()
     }
 
     /// One object in world placement, as a copy: an instance becomes its definition moved by the world transform, carrying the instance's guid, name and features.
@@ -1870,7 +1903,22 @@ impl Session {
             .parent()
             .is_some_and(|held| Rc::ptr_eq(&held, &parent));
 
-        if held || Rc::ptr_eq(node, &parent) {
+        if held || Rc::ptr_eq(node, &parent) || !self._in_tree(&parent) {
+            return;
+        }
+
+        let mut top = Rc::clone(node);
+
+        loop {
+            let above = top.borrow().raw_parent();
+
+            match above {
+                Some(above) => top = above,
+                None => break,
+            }
+        }
+
+        if !Rc::ptr_eq(&top, node) && self.tree.root().is_none_or(|root| !Rc::ptr_eq(&top, &root)) {
             return;
         }
 
@@ -1904,6 +1952,7 @@ impl Session {
             self.node_lookup.insert(name, Rc::clone(node));
         }
 
+        self._track(node);
         self._record_add(node, ghost, was_dead);
     }
 
@@ -1941,11 +1990,11 @@ impl Session {
         self.add_group_with(name, parent)
     }
 
-    /// Rename a group node; false for an object node, a dead node or the same name.
+    /// Rename a group node; false for an object node, a node that is no live node of this session or the same name.
     pub fn rename_node(&mut self, node: &Rc<RefCell<TreeNode>>, name: &str) -> bool {
         let before = node.borrow().name.clone();
 
-        if self._is_live(&before) || node.borrow().is_dead() || before == name {
+        if !self._in_tree(node) || self._is_live(&before) || before == name {
             return false;
         }
 
@@ -1975,65 +2024,65 @@ impl Session {
         true
     }
 
-    /// Set or clear (None) the display colour of a node; false for a dead node.
+    /// Set or clear (None) the display colour of a node; false for a node that is no live node of this session.
     pub fn set_node_color(&mut self, node: &Rc<RefCell<TreeNode>>, color: Option<Color>) -> bool {
         self.set_node_color_with(node, color, false)
     }
 
-    /// Set or clear (None) the display colour of a node and, with descendants, of every node nested under it; false for a dead node.
+    /// Set or clear (None) the display colour of a node and, with descendants, of every node nested under it; false for a node that is no live node of this session.
     pub fn set_node_color_with(
         &mut self,
         node: &Rc<RefCell<TreeNode>>,
         color: Option<Color>,
         descendants: bool,
     ) -> bool {
-        if node.borrow().is_dead() {
+        if !self._in_tree(node) {
             return false;
         }
 
-        let before = node.borrow().color.clone();
-        node.borrow_mut().color = color.clone();
-        self.revision += 1;
-
-        if self.history.current.is_some() {
-            let name = node.borrow().name.clone();
-            let tomb = self._node_tomb(node);
-            self.history.record(
-                Op::Tree(TreeOp::new(
-                    name.clone(),
-                    Rc::clone(node),
-                    tomb,
-                    None,
-                    name.clone(),
-                    name,
-                    before,
-                    color.clone(),
-                    false,
-                    false,
-                )),
-                RECORD,
-            );
-        }
+        let mut nodes = vec![Rc::clone(node)];
 
         if descendants {
-            let nested = node.borrow().descendants();
+            nodes.extend(node.borrow().descendants());
+        }
 
-            for child in &nested {
-                self.set_node_color(child, color.clone());
+        for at in &nodes {
+            let before = at.borrow().color.clone();
+            at.borrow_mut().color = color.clone();
+            self.revision += 1;
+
+            if self.history.current.is_some() {
+                let name = at.borrow().name.clone();
+                let tomb = self._node_tomb(at);
+                self.history.record(
+                    Op::Tree(TreeOp::new(
+                        name.clone(),
+                        Rc::clone(at),
+                        tomb,
+                        None,
+                        name.clone(),
+                        name,
+                        before,
+                        color.clone(),
+                        false,
+                        false,
+                    )),
+                    RECORD,
+                );
             }
         }
 
         true
     }
 
-    /// Kill a group node with everything below it, parking its transform; false for an object node, the root or a dead node.
+    /// Kill a group node with everything below it, parking its transform; false for an object node, the root or a node that is no live node of this session.
     pub fn remove_group(&mut self, node: &Rc<RefCell<TreeNode>>) -> bool {
         let name = node.borrow().name.clone();
         let Some(parent) = node.borrow().parent() else {
             return false;
         };
 
-        if self._is_live(&name) {
+        if !self._in_tree(node) || self._is_live(&name) {
             return false;
         }
 
@@ -2075,10 +2124,32 @@ impl Session {
         self.graph.add_edge(guid1, guid2, attribute);
     }
 
-    /// Add a parent-child relationship in the tree.
+    /// Move the tree node with node guid child_guid under the one with parent_guid, both found through the node guid index; false when either is missing, the child is the root or an ancestor of the parent.
     pub fn add_hierarchy(&mut self, parent_guid: &str, child_guid: &str) -> bool {
+        let (Some(parent), Some(child)) = (
+            self._node_by_guid(parent_guid),
+            self._node_by_guid(child_guid),
+        ) else {
+            return false;
+        };
+        let mut ancestor = Some(Rc::clone(&parent));
+
+        while let Some(node) = ancestor {
+            if Rc::ptr_eq(&node, &child) {
+                return false;
+            }
+
+            ancestor = node.borrow().parent();
+        }
+
+        let Some(current) = child.borrow().parent() else {
+            return false;
+        };
         self.revision += 1;
-        self.tree.add_child_by_guid(parent_guid, child_guid)
+        current.borrow_mut().remove(&child);
+        parent.borrow_mut().add(&child);
+
+        true
     }
 
     /// Add a relationship edge in the graph.
@@ -2237,13 +2308,13 @@ impl Session {
         true
     }
 
-    /// Remove a definition; false when guid is no definition or an instance still names it.
+    /// Remove a definition; false when guid is no definition or an instance still names it, checked in O(1) through the per-definition index.
     pub fn remove_definition(&mut self, guid: &str) -> bool {
         let Some(before) = self.definition_lookup.get(guid).cloned() else {
             return false;
         };
 
-        if !self.instances_of(guid).is_empty() {
+        if self.instances.contains_key(guid) {
             return false;
         }
 
@@ -2299,7 +2370,7 @@ impl Session {
         let slot = push(&mut self.objects, &Item::InstanceRef(Rc::clone(&instance)));
         let added = Tomb::new("instances", false, slot, None);
         pin(&mut self.objects, "instances", slot, &added);
-        self.instance_lookup.insert(guid.to_string(), instance);
+        self._hold(guid, Item::InstanceRef(instance));
         self._label(guid, &label);
         let bytes = RECORD + weight(&Item::Geometry(object));
         self._pair(guid, old, "instances", node, removed, added, bytes);
@@ -2845,10 +2916,8 @@ impl Session {
     // ═══════════════════════════════════════════════════════════════════════════
     // Protobuf
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Convert to the protobuf message.
+    /// Convert to the protobuf message, stamped VERSION, its tree flat.
     pub fn to_proto(&self) -> crate::proto::Session {
-        use prost::Message;
-
         let mut xforms: Vec<crate::proto::XformEntry> = Vec::new();
 
         for (obj_guid, obj_xform) in self._xforms_ordered() {
@@ -2883,18 +2952,26 @@ impl Session {
             name: self.name.clone(),
             guid: self.guid.get().cloned().unwrap_or_default(),
             objects: Some(self.objects_synced().to_proto()),
-            tree: crate::proto::Tree::decode(self.tree.pb_dumps().as_slice()).ok(),
+            tree: Some(self.tree.to_proto()),
             graph: Some(self.graph.to_proto()),
             bvh_boxes: Vec::new(),
             xforms,
             definitions,
             interactions,
+            version: Self::VERSION,
         }
     }
 
-    /// Construct from the protobuf message.
+    /// Construct from the protobuf message, a flat or an older nested tree; errs for a version newer than VERSION.
     pub fn from_proto(proto: crate::proto::Session) -> Result<Self, Box<dyn std::error::Error>> {
-        use prost::Message;
+        if proto.version > Self::VERSION {
+            return Err(format!(
+                "Session::from_proto: version {} is newer than {}",
+                proto.version,
+                Self::VERSION
+            )
+            .into());
+        }
 
         let mut session = Session::new(&proto.name);
 
@@ -2907,7 +2984,7 @@ impl Session {
         }
 
         if let Some(tree) = proto.tree {
-            session.tree = Tree::pb_loads(&tree.encode_to_vec())?;
+            session.tree = Tree::from_proto(tree)?;
         }
 
         if let Some(graph) = proto.graph {
@@ -3019,7 +3096,10 @@ impl Session {
         let obj: Item = obj.into();
         let guid = obj.guid().to_string();
 
-        if self._is_live(&guid) || self.definition_lookup.contains_key(&guid) {
+        if self._is_live(&guid)
+            || self.definition_lookup.contains_key(&guid)
+            || parent.is_some_and(|parent| !self._in_tree(parent))
+        {
             return Err(guid);
         }
 
@@ -3037,6 +3117,7 @@ impl Session {
         if let Some(host) = &host {
             self.tree.add(&node, Some(host));
             parent_guid = Some(host.borrow().name.clone());
+            self._track(&node);
         }
 
         if self.history.current.is_some() {
@@ -3075,15 +3156,9 @@ impl Session {
             return Ok(());
         };
         let host = parent.cloned().unwrap_or_else(|| Rc::clone(&root));
-        let outside = "Session::graft: the parent is not a live node of this session";
-        let mut at = Some(Rc::clone(&host));
 
-        loop {
-            match at {
-                Some(node) if Rc::ptr_eq(&node, &root) => break,
-                Some(node) if !node.borrow().is_dead() => at = node.borrow().parent(),
-                _ => return Err(outside.into()),
-            }
+        if !self._in_tree(&host) {
+            return Err("Session::graft: the parent is not a live node of this session".into());
         }
 
         let mut copy = other.clone();
@@ -3398,7 +3473,10 @@ impl Session {
             return Some(Item::Component(component));
         }
 
-        Some(Item::InstanceRef(self.instance_lookup.remove(guid)?))
+        let instance = self.instance_lookup.remove(guid)?;
+        self._link(&instance, false);
+
+        Some(Item::InstanceRef(instance))
     }
 
     /// Put an object, component or instance in its map under guid.
@@ -3413,9 +3491,106 @@ impl Session {
             }
 
             Item::InstanceRef(instance) => {
+                if let Some(held) = self.instance_lookup.remove(guid) {
+                    self._link(&held, false);
+                }
+
+                self._link(&instance, true);
                 self.instance_lookup.insert(guid.to_string(), instance);
             }
         }
+    }
+
+    /// Add (live) or drop an instance's guid in the instance set of its definition.
+    fn _link(&mut self, instance: &InstanceRef, live: bool) {
+        if live {
+            self.instances
+                .entry(instance.definition_guid.clone())
+                .or_default()
+                .insert(instance.guid().to_string());
+
+            return;
+        }
+
+        let Some(found) = self.instances.get_mut(&instance.definition_guid) else {
+            return;
+        };
+        found.remove(instance.guid());
+
+        if found.is_empty() {
+            self.instances.remove(&instance.definition_guid);
+        }
+    }
+
+    /// Whether node is a live node of this session's tree: its parents lead to the root without a dead one; O(depth).
+    fn _in_tree(&self, node: &Rc<RefCell<TreeNode>>) -> bool {
+        let Some(root) = self.tree.root() else {
+            return false;
+        };
+        let mut at = Some(Rc::clone(node));
+
+        while let Some(current) = at {
+            if Rc::ptr_eq(&current, &root) {
+                return true;
+            }
+
+            at = current.borrow().parent();
+        }
+
+        false
+    }
+
+    /// Queue a node just placed for the node guid index; a queue longer than the index drops both, for one rebuild on the next miss.
+    fn _track(&self, node: &Rc<RefCell<TreeNode>>) {
+        let mut nodes = self.guid_nodes.borrow_mut();
+
+        if nodes.is_empty() {
+            return;
+        }
+
+        let mut unindexed = self.unindexed.borrow_mut();
+        unindexed.push(Rc::downgrade(node));
+
+        if unindexed.len() > nodes.len() {
+            nodes.clear();
+            unindexed.clear();
+        }
+    }
+
+    /// The live tree node with that node guid: the index, then the queued nodes, then one walk of the tree; None when there is none.
+    fn _node_by_guid(&self, guid: &str) -> Option<Rc<RefCell<TreeNode>>> {
+        for pass in 0..3 {
+            if pass == 1 {
+                let mut nodes = self.guid_nodes.borrow_mut();
+
+                for queued in self.unindexed.borrow_mut().drain(..) {
+                    if let Some(node) = queued.upgrade() {
+                        let key = node.borrow().guid().to_string();
+                        nodes.insert(key, queued);
+                    }
+                }
+            }
+
+            if pass == 2 {
+                let mut nodes = self.guid_nodes.borrow_mut();
+                nodes.clear();
+
+                for node in self.tree.nodes() {
+                    let key = node.borrow().guid().to_string();
+                    nodes.entry(key).or_insert_with(|| Rc::downgrade(&node));
+                }
+            }
+
+            let found = self.guid_nodes.borrow().get(guid).and_then(Weak::upgrade);
+
+            if let Some(node) = found {
+                if node.borrow().guid() == guid && self._in_tree(&node) {
+                    return Some(node);
+                }
+            }
+        }
+
+        None
     }
 
     /// The stored object, component or instance under guid, the pointer itself.
@@ -3745,14 +3920,23 @@ impl Session {
         end - start
     }
 
-    /// Write the live tree depth first from an explicit stack, a finished node appended to its parent; returns the children examined.
+    /// Write the live tree nodes in preorder from an explicit stack, each framed in Tree.nodes with its parent's index; returns the children examined.
     fn _write_tree(&self, writer: &mut Checkpoint, work: usize) -> usize {
+        use prost::Message;
+
         if writer.cursor == 0 {
-            writer.cursor = 1;
             writer.sections[2] = self._tree_head();
 
             if let Some(root) = self.tree.root() {
-                writer.stack.push(Frame::new(root));
+                let bytes = root.borrow()._to_proto(0).encode_to_vec();
+                append(&mut writer.tree, prefix(TAGS.nodes, bytes.len()));
+                append(&mut writer.tree, bytes);
+                writer.stack.push(Frame {
+                    node: root,
+                    next: 0,
+                    index: writer.cursor,
+                });
+                writer.cursor += 1;
             }
         }
 
@@ -3763,32 +3947,28 @@ impl Session {
                 break;
             };
             let child = frame.node.borrow().get_child(frame.next);
+            let parent = frame.index;
             frame.next += 1;
             spent += 1;
 
-            if let Some(child) = child {
-                if !child.borrow().is_dead() {
-                    writer.stack.push(Frame::new(child));
-                }
+            let Some(child) = child else {
+                writer.stack.pop();
+                continue;
+            };
 
+            if child.borrow().is_dead() {
                 continue;
             }
 
-            let Some(frame) = writer.stack.pop() else {
-                break;
-            };
-            let mut chunks = frame.chunks;
-            append(&mut chunks, node_tail(&frame.node.borrow()));
-            let length = chunks.iter().map(Vec::len).sum();
-            let (tag, parent) = match writer.stack.last_mut() {
-                Some(frame) => (TAGS.children, &mut frame.chunks),
-                None => (TAGS.root, &mut writer.tree),
-            };
-            append(parent, prefix(tag, length));
-
-            for chunk in chunks {
-                append(parent, chunk);
-            }
+            let bytes = child.borrow()._to_proto(parent).encode_to_vec();
+            append(&mut writer.tree, prefix(TAGS.nodes, bytes.len()));
+            append(&mut writer.tree, bytes);
+            writer.stack.push(Frame {
+                node: child,
+                next: 0,
+                index: writer.cursor,
+            });
+            writer.cursor += 1;
         }
 
         if writer.stack.is_empty() {
@@ -3812,7 +3992,7 @@ impl Session {
         crate::proto::Tree {
             guid,
             name: self.tree.name.clone(),
-            root: None,
+            ..Default::default()
         }
         .encode_to_vec()
     }
@@ -4084,6 +4264,11 @@ impl Session {
             return spent;
         }
 
+        crate::proto::Session {
+            version: Self::VERSION,
+            ..Default::default()
+        }
+        .encode_raw(&mut writer.sections[6]);
         writer.phase = ASSEMBLY;
         writer.cursor = 0;
 
@@ -4396,6 +4581,12 @@ impl Session {
         adopt(&mut self.definitions, &mut self.definition_lookup);
         self._reindex_components();
         self._reindex_instances();
+        self.instances.clear();
+
+        for instance in self.instance_lookup.values().cloned().collect::<Vec<_>>() {
+            self._link(&instance, true);
+        }
+
         self.node_lookup.clear();
 
         for node in self.tree.nodes() {

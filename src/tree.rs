@@ -90,6 +90,11 @@ impl TreeNode {
         self.parent.as_ref()?.upgrade()
     }
 
+    /// Return the parent node, dead or alive, or None for the root and a detached node.
+    pub(crate) fn raw_parent(&self) -> Option<Rc<RefCell<TreeNode>>> {
+        self.parent.as_ref()?.upgrade()
+    }
+
     /// Return all ancestors from the immediate parent up to the root.
     pub fn ancestors(&self) -> Vec<Rc<RefCell<TreeNode>>> {
         let mut result = Vec::new();
@@ -413,6 +418,17 @@ impl TreeNode {
         Ok(serde_to_node(data))
     }
 
+    /// The entry of this node in Tree.nodes: guid, name, colour and the index of its parent there.
+    pub(crate) fn _to_proto(&self, parent: usize) -> crate::proto::TreeNode {
+        crate::proto::TreeNode {
+            guid: self.guid().to_string(),
+            name: self.name.clone(),
+            color: self.color.as_ref().map(color_to_proto),
+            parent_index: parent as u32,
+            ..Default::default()
+        }
+    }
+
     // ═══════════════════════════════════════════════════════════════════════════
     // String
     // ═══════════════════════════════════════════════════════════════════════════
@@ -683,9 +699,8 @@ impl Tree {
     // ═══════════════════════════════════════════════════════════════════════════
     // Protobuf
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Serialize to protobuf bytes.
-    pub fn pb_dumps(&self) -> Vec<u8> {
-        use prost::Message;
+    /// Convert to the protobuf message: the live nodes in preorder in nodes, each naming its parent by index, so depth costs no nesting.
+    pub fn to_proto(&self) -> crate::proto::Tree {
         let mut proto = crate::proto::Tree::default();
 
         if self.has_guid() {
@@ -693,29 +708,71 @@ impl Tree {
         }
 
         proto.name = self.name.clone();
+        let mut stack: Vec<(Rc<RefCell<TreeNode>>, usize)> = Vec::new();
 
         if let Some(root) = &self.root {
-            proto.root = Some(node_to_proto(&root.borrow()));
+            stack.push((Rc::clone(root), 0));
         }
 
-        proto.encode_to_vec()
+        while let Some((node, parent)) = stack.pop() {
+            let index = proto.nodes.len();
+            proto.nodes.push(node.borrow()._to_proto(parent));
+
+            for child in node.borrow().children().into_iter().rev() {
+                stack.push((child, index));
+            }
+        }
+
+        proto
     }
 
-    /// Deserialize from protobuf bytes.
-    pub fn pb_loads(data: &[u8]) -> Result<Self, Box<dyn std::error::Error>> {
-        use prost::Message;
-        let proto = crate::proto::Tree::decode(data)?;
+    /// Construct from the protobuf message, flat nodes or the nested root older files carry; errs for a parent index not before its node.
+    pub fn from_proto(proto: crate::proto::Tree) -> Result<Self, Box<dyn std::error::Error>> {
         let mut tree = Tree::new(&proto.name);
 
         if !proto.guid.is_empty() {
             tree.set_guid(proto.guid.clone());
         }
 
-        if let Some(root) = &proto.root {
+        if let (true, Some(root)) = (proto.nodes.is_empty(), &proto.root) {
             tree.add(&proto_to_node(root), None);
         }
 
+        let mut nodes: Vec<Rc<RefCell<TreeNode>>> = Vec::with_capacity(proto.nodes.len());
+
+        for entry in &proto.nodes {
+            let node = proto_to_leaf(entry);
+
+            if nodes.is_empty() {
+                tree.add(&node, None);
+            } else if let Some(parent) = nodes.get(entry.parent_index as usize) {
+                parent.borrow_mut().add(&node);
+            } else {
+                return Err(format!(
+                    "Tree::from_proto: node {} has no parent before it",
+                    nodes.len()
+                )
+                .into());
+            }
+
+            nodes.push(node);
+        }
+
         Ok(tree)
+    }
+
+    /// Serialize to protobuf bytes.
+    pub fn pb_dumps(&self) -> Vec<u8> {
+        use prost::Message;
+
+        self.to_proto().encode_to_vec()
+    }
+
+    /// Deserialize from protobuf bytes.
+    pub fn pb_loads(data: &[u8]) -> Result<Self, Box<dyn std::error::Error>> {
+        use prost::Message;
+
+        Self::from_proto(crate::proto::Tree::decode(data)?)
     }
 
     /// Write to a protobuf file.
@@ -817,25 +874,6 @@ fn clone_node(node: &TreeNode) -> Rc<RefCell<TreeNode>> {
     copy
 }
 
-/// Convert a node and its subtree to protobuf.
-fn node_to_proto(node: &TreeNode) -> crate::proto::TreeNode {
-    let mut proto = crate::proto::TreeNode {
-        guid: node.guid().to_string(),
-        name: node.name.clone(),
-        parent_guid: String::new(),
-        color: None,
-        children: Vec::new(),
-    };
-
-    proto.color = node.color.as_ref().map(color_to_proto);
-
-    for child in node.live() {
-        proto.children.push(node_to_proto(&child.borrow()));
-    }
-
-    proto
-}
-
 /// Convert a display colour to protobuf.
 fn color_to_proto(color: &Color) -> crate::proto::Color {
     crate::proto::Color {
@@ -847,31 +885,8 @@ fn color_to_proto(color: &Color) -> crate::proto::Color {
     }
 }
 
-/// The protobuf bytes of a node before its children: guid and name.
-pub(crate) fn node_head(node: &TreeNode) -> Vec<u8> {
-    use prost::Message;
-
-    crate::proto::TreeNode {
-        guid: node.guid().to_string(),
-        name: node.name.clone(),
-        ..Default::default()
-    }
-    .encode_to_vec()
-}
-
-/// The protobuf bytes of a node after its children: its colour.
-pub(crate) fn node_tail(node: &TreeNode) -> Vec<u8> {
-    use prost::Message;
-
-    crate::proto::TreeNode {
-        color: node.color.as_ref().map(color_to_proto),
-        ..Default::default()
-    }
-    .encode_to_vec()
-}
-
-/// Convert a protobuf node and its subtree to a TreeNode.
-fn proto_to_node(proto: &crate::proto::TreeNode) -> Rc<RefCell<TreeNode>> {
+/// Convert a protobuf node to a TreeNode without its children.
+fn proto_to_leaf(proto: &crate::proto::TreeNode) -> Rc<RefCell<TreeNode>> {
     let node = TreeNode::new(&proto.name);
     node.borrow_mut().set_guid(proto.guid.clone());
 
@@ -880,6 +895,13 @@ fn proto_to_node(proto: &crate::proto::TreeNode) -> Rc<RefCell<TreeNode>> {
             node.borrow_mut().color = Some(Color::new(color.r, color.g, color.b, color.a));
         }
     }
+
+    node
+}
+
+/// Convert a protobuf node and its nested subtree to a TreeNode.
+fn proto_to_node(proto: &crate::proto::TreeNode) -> Rc<RefCell<TreeNode>> {
+    let node = proto_to_leaf(proto);
 
     for child in &proto.children {
         node.borrow_mut().add(&proto_to_node(child));

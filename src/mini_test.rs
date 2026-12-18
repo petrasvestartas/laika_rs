@@ -4022,6 +4022,46 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             name: "Set Node Color Descendants",
             func: run_session_set_node_color_descendants,
         },
+        RegisteredTest {
+            group: "Session",
+            name: "Instances Of Index",
+            func: run_session_instances_of_index,
+        },
+        RegisteredTest {
+            group: "Session",
+            name: "Instances Of Scales",
+            func: run_session_instances_of_scales,
+        },
+        RegisteredTest {
+            group: "Session",
+            name: "Get Children Scales",
+            func: run_session_get_children_scales,
+        },
+        RegisteredTest {
+            group: "Session",
+            name: "Protobuf Deep Tree",
+            func: run_session_protobuf_deep_tree,
+        },
+        RegisteredTest {
+            group: "Session",
+            name: "Protobuf Version",
+            func: run_session_protobuf_version,
+        },
+        RegisteredTest {
+            group: "Session",
+            name: "Foreign Node Refused",
+            func: run_session_foreign_node_refused,
+        },
+        RegisteredTest {
+            group: "Session",
+            name: "Xform Returns Copy",
+            func: run_session_xform_returns_copy,
+        },
+        RegisteredTest {
+            group: "Session",
+            name: "World Xform Chain",
+            func: run_session_world_xform_chain,
+        },
         // History tests
         RegisteredTest {
             group: "History",
@@ -4803,6 +4843,16 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "Tree",
             name: "Dead Nodes",
             func: run_tree_dead_nodes,
+        },
+        RegisteredTest {
+            group: "Tree",
+            name: "To Proto",
+            func: run_tree_to_proto,
+        },
+        RegisteredTest {
+            group: "Tree",
+            name: "From Proto",
+            func: run_tree_from_proto,
         },
         // TreeNode tests
         RegisteredTest {
