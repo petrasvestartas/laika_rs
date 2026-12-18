@@ -1903,6 +1903,31 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
         },
         RegisteredTest {
             group: "Xform",
+            name: "Transform Points",
+            func: run_xform_transform_points,
+        },
+        RegisteredTest {
+            group: "Xform",
+            name: "Transform Vectors",
+            func: run_xform_transform_vectors,
+        },
+        RegisteredTest {
+            group: "Xform",
+            name: "Transform Normals",
+            func: run_xform_transform_normals,
+        },
+        RegisteredTest {
+            group: "Xform",
+            name: "World To Frame Points",
+            func: run_xform_world_to_frame_points,
+        },
+        RegisteredTest {
+            group: "Xform",
+            name: "Frame To World Points",
+            func: run_xform_frame_to_world_points,
+        },
+        RegisteredTest {
+            group: "Xform",
             name: "Transform Geometry",
             func: run_xform_transform_geometry,
         },

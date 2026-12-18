@@ -1513,11 +1513,7 @@ impl Polyline {
     // ═══════════════════════════════════════════════════════════════════════════
     /// Transform in place.
     pub fn transform(&mut self, xform: &Xform) {
-        for i in 0..self.point_count() {
-            let mut point = self.point(i);
-            point.transform(xform);
-            self.set_point(i, &point);
-        }
+        xform.transform_points(&mut self.coords);
     }
 
     /// Return a transformed copy.

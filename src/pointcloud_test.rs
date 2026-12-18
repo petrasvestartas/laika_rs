@@ -90,8 +90,17 @@ pub fn run_pointcloud_transform() -> TestResult {
         let xform = Xform::translation(10.0, 20.0, 30.0);
         pc.transform(&xform);
 
+        let mut scaled = PointCloud::new(
+            vec![Point::new(1.0, 1.0, 0.0)],
+            vec![Vector::new(1.0, 1.0, 0.0)],
+            vec![],
+        );
+        scaled.transform(&Xform::scale_xyz(2.0, 1.0, 1.0));
+
         MINI_CHECK!(pc.get_point(0) == Point::new(11.0, 22.0, 33.0));
         MINI_CHECK!(pc.get_normal(0) == Vector::new(1.0, 0.0, 0.0));
+        MINI_CHECK!(scaled.get_point(0) == Point::new(2.0, 1.0, 0.0));
+        MINI_CHECK!(scaled.get_normal(0) == Vector::new(1.0, 2.0, 0.0).normalized());
     })
 }
 

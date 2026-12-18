@@ -231,17 +231,10 @@ impl PointCloud {
     // ═══════════════════════════════════════════════════════════════════════════
     // Transformation
     // ═══════════════════════════════════════════════════════════════════════════
-    /// Transform points and normals in place.
+    /// Transform points in place, and normals by the inverse transpose, unitized.
     pub fn transform(&mut self, xform: &Xform) {
-        for i in 0..self.point_count() {
-            let point = self.get_point(i).transformed(xform);
-            self.set_point(i, &point);
-        }
-
-        for i in 0..self.normal_count() {
-            let normal = self.get_normal(i).transformed(xform);
-            self.set_normal(i, &normal);
-        }
+        xform.transform_points(&mut self._coords);
+        xform.transform_normals(&mut self._normals);
     }
 
     /// Return a transformed copy.
