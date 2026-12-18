@@ -622,6 +622,43 @@ REGISTER_MINI_TEST!(
     crate::line_test::run_line_split_at_crossings_zero_length
 );
 
+pub fn run_line_split_at_crossings_endpoint_order() -> TestResult {
+    MINI_TEST!("Split At Crossings Endpoint Order", {
+        use crate::Line;
+        use crate::Point;
+
+        let a = Point::new(-0.4, -0.6, 0.0);
+        let b = Point::new(0.4, 0.6, 0.0);
+        let c = Point::new(-0.2, -0.3, 0.0);
+        let d = Point::new(-0.3, -0.1, 0.0);
+        let ab = [Line::from_points(&a, &b), Line::from_points(&b, &a)];
+        let cd = [Line::from_points(&c, &d), Line::from_points(&d, &c)];
+        let da = [Line::from_points(&d, &a), Line::from_points(&a, &d)];
+        let mut triangles = 0;
+
+        for flip in 0..8 {
+            let lines = vec![
+                ab[flip % 2].clone(),
+                cd[flip / 2 % 2].clone(),
+                da[flip / 4].clone(),
+            ];
+            let split = Line::split_at_crossings(&lines, &[], 0.0, 1e-9);
+
+            if split.0.len() == 3 {
+                triangles += 1;
+            }
+        }
+
+        MINI_CHECK!(triangles == 8);
+    })
+}
+
+REGISTER_MINI_TEST!(
+    "Line",
+    "Split At Crossings Endpoint Order",
+    crate::line_test::run_line_split_at_crossings_endpoint_order
+);
+
 pub fn run_line_is_visible_round_trip() -> TestResult {
     MINI_TEST!("Is Visible Round Trip", {
         use crate::Line;

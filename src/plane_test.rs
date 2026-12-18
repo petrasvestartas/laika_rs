@@ -211,6 +211,61 @@ pub fn run_plane_is_coplanar() -> TestResult {
     })
 }
 
+pub fn run_plane_is_planar() -> TestResult {
+    MINI_TEST!("Is Planar", {
+        use crate::Plane;
+        use crate::Point;
+
+        let skipped = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(2.0, 0.0, 0.0),
+            Point::new(0.0, 0.0, 1.0),
+            Point::new(0.0, 1.0, 1.0),
+            Point::new(1.0, 0.0, 1.0),
+        ];
+        let collinear = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(1.0, 1.0, 1.0),
+            Point::new(3.0, 3.0, 3.0),
+            Point::new(2.0, 2.0, 2.0),
+        ];
+        let noisy = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(10.0, 10.0, 0.006),
+            Point::new(10.0, -10.0, -0.006),
+            Point::new(-10.0, 10.0, -0.006),
+            Point::new(-10.0, -10.0, 0.006),
+        ];
+        let mut inside = Vec::new();
+        let mut outside = Vec::new();
+
+        for k in 0..2 {
+            inside.push(Point::new(0.0, 0.0, 0.018 * k as f64));
+            inside.push(Point::new(2.0, 0.0, 0.018 * k as f64));
+            inside.push(Point::new(2.0, 2.0, 0.018 * k as f64));
+            inside.push(Point::new(0.0, 2.0, 0.018 * k as f64));
+            outside.push(Point::new(0.0, 0.0, 0.022 * k as f64));
+            outside.push(Point::new(2.0, 0.0, 0.022 * k as f64));
+            outside.push(Point::new(2.0, 2.0, 0.022 * k as f64));
+            outside.push(Point::new(0.0, 2.0, 0.022 * k as f64));
+        }
+
+        let mut fitted = Plane::xy_plane();
+        let mut centred = Plane::xy_plane();
+
+        MINI_CHECK!(!Plane::is_planar(&skipped, 0.01, None));
+        MINI_CHECK!(Plane::is_planar(&collinear, 0.01, None));
+        MINI_CHECK!(Plane::is_planar(&noisy, 0.01, Some(&mut fitted)));
+        MINI_CHECK!(TOLERANCE.is_close(fitted.z_axis()[2].abs(), 1.0));
+        MINI_CHECK!(Plane::is_planar(&inside, 0.01, Some(&mut centred)));
+        MINI_CHECK!(TOLERANCE.is_close(centred.origin()[2], 0.009));
+        MINI_CHECK!(!Plane::is_planar(&outside, 0.01, None));
+    })
+}
+
 pub fn run_plane_translate_by_normal() -> TestResult {
     MINI_TEST!("Translate By Normal", {
         use crate::Plane;
@@ -394,6 +449,7 @@ REGISTER_MINI_TEST!(
     "Is Coplanar",
     crate::plane_test::run_plane_is_coplanar
 );
+REGISTER_MINI_TEST!("Plane", "Is Planar", crate::plane_test::run_plane_is_planar);
 REGISTER_MINI_TEST!(
     "Plane",
     "Translate By Normal",

@@ -3,6 +3,7 @@ use crate::Point;
 use crate::Polyline;
 use crate::Vector;
 use crate::Xform;
+use crate::exact_orientation::orient2d;
 use crate::tolerance::TOLERANCE;
 use crate::tolerance::Tolerance;
 use serde::Deserialize;
@@ -1126,7 +1127,17 @@ fn split_overlaps(segments: &mut Vec<SplitSegment>, tolerance: f64) {
     }
 }
 
-/// The crossing of segments first and second as a stop on both, when they cross within tolerance.
+/// Twice the signed xy area of a, b, c with an exact sign.
+fn split_side(a: &Point, b: &Point, c: &Point) -> f64 {
+    orient2d(a[0], a[1], b[0], b[1], c[0], c[1])
+}
+
+/// True unless both sides are strictly on one side.
+fn split_straddles(start: f64, end: f64) -> bool {
+    !(start > 0.0 && end > 0.0) && !(start < 0.0 && end < 0.0)
+}
+
+/// The crossing of segments first and second as a stop on both, when their ends straddle exactly or they cross within tolerance.
 fn split_crossing(
     segments: &mut [SplitSegment],
     first: usize,
@@ -1136,20 +1147,41 @@ fn split_crossing(
 ) {
     let along = &segments[first].end - &segments[first].start;
     let across = &segments[second].end - &segments[second].start;
-    let denominator = along.cross(&across)[2];
+    let start_side = split_side(
+        &segments[first].start,
+        &segments[first].end,
+        &segments[second].start,
+    );
+    let end_side = split_side(
+        &segments[first].start,
+        &segments[first].end,
+        &segments[second].end,
+    );
+    let from_side = split_side(
+        &segments[second].start,
+        &segments[second].end,
+        &segments[first].start,
+    );
+    let to_side = split_side(
+        &segments[second].start,
+        &segments[second].end,
+        &segments[first].end,
+    );
+    let denominator = from_side - to_side;
 
     if denominator.abs() < Tolerance::ABSOLUTE * along.magnitude() * across.magnitude() {
         return;
     }
 
-    let offset = &segments[second].start - &segments[first].start;
-    let on_first = offset.cross(&across)[2] / denominator;
-    let on_second = offset.cross(&along)[2] / denominator;
+    let on_first = from_side / denominator;
+    let on_second = start_side / (start_side - end_side);
+    let straddles = split_straddles(start_side, end_side) && split_straddles(from_side, to_side);
 
-    if on_first < -tolerance / along.magnitude()
-        || on_first > 1.0 + tolerance / along.magnitude()
-        || on_second < -tolerance / across.magnitude()
-        || on_second > 1.0 + tolerance / across.magnitude()
+    if !straddles
+        && (on_first < -tolerance / along.magnitude()
+            || on_first > 1.0 + tolerance / along.magnitude()
+            || on_second < -tolerance / across.magnitude()
+            || on_second > 1.0 + tolerance / across.magnitude())
     {
         return;
     }

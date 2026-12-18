@@ -424,6 +424,32 @@ pub fn run_nurbssurface_attributes() -> TestResult {
     })
 }
 
+pub fn run_nurbssurface_is_planar() -> TestResult {
+    MINI_TEST!("Is Planar", {
+        use crate::NurbsSurface;
+        use crate::Plane;
+        use crate::Point;
+
+        let points = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(2.0, 1e-6, 1e-7),
+            Point::new(0.0, 10.0, 0.0),
+            Point::new(1.0, 10.0, 0.0),
+            Point::new(2.0, 10.0, 0.0),
+        ];
+        let flat = NurbsSurface::create(false, false, 1, 2, 2, 3, &points).unwrap();
+        let mut lifted = points.clone();
+        lifted[4] = Point::new(1.0, 10.0, 0.5);
+        let bent = NurbsSurface::create(false, false, 1, 2, 2, 3, &lifted).unwrap();
+        let mut plane = Plane::xy_plane();
+
+        MINI_CHECK!(flat.is_planar(Some(&mut plane), 1e-6));
+        MINI_CHECK!(TOLERANCE.is_close(plane.z_axis()[2].abs(), 1.0));
+        MINI_CHECK!(!bent.is_planar(None, 1e-6));
+    })
+}
+
 pub fn run_nurbssurface_control_vertices_access() -> TestResult {
     MINI_TEST!("Control Vertices Access", {
         use crate::NurbsSurface;
@@ -1705,6 +1731,11 @@ REGISTER_MINI_TEST!(
     "NurbsSurface",
     "Attributes",
     crate::nurbssurface_test::run_nurbssurface_attributes
+);
+REGISTER_MINI_TEST!(
+    "NurbsSurface",
+    "Is Planar",
+    crate::nurbssurface_test::run_nurbssurface_is_planar
 );
 REGISTER_MINI_TEST!(
     "NurbsSurface",

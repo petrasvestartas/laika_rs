@@ -38,6 +38,8 @@ pub mod convex_hull_test;
 mod display_budget;
 pub mod element;
 pub mod element_test;
+pub mod exact_orientation;
+pub mod exact_orientation_test;
 pub mod file_encoders;
 pub mod file_encoders_test;
 pub mod file_obj;

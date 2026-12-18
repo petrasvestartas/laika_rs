@@ -5,6 +5,7 @@ use crate::Plane;
 use crate::Point;
 use crate::Vector;
 use crate::Xform;
+use crate::exact_orientation::orient2d;
 use crate::tolerance::PI;
 use crate::tolerance::Tolerance;
 use serde::Deserialize;
@@ -722,29 +723,83 @@ impl Polyline {
         area > 0.0
     }
 
-    /// Return the winding-number test on x and y.
-    pub fn point_in_polygon_2d(&self, p: &Point) -> bool {
-        let px = p[0];
-        let py = p[1];
-        let n = self.point_count();
-        let mut winding: i32 = 0;
+    /// Exact side of (pu, pv) against the closed polygon in coordinates u and v: 1 inside, 0 on an edge, -1 outside.
+    fn polygon_side_2d(points: &[Point], u: usize, v: usize, pu: f64, pv: f64) -> i32 {
+        let mut winding = 0;
 
-        for i in 0..n {
-            let j = (i + 1) % n;
-            let x0 = self.coords[i * 3];
-            let y0 = self.coords[i * 3 + 1];
-            let x1 = self.coords[j * 3];
-            let y1 = self.coords[j * 3 + 1];
-            let side = (x1 - x0) * (py - y0) - (px - x0) * (y1 - y0);
+        for i in 0..points.len() {
+            let a = &points[i];
+            let b = &points[(i + 1) % points.len()];
+            let side = orient2d(a[u], a[v], b[u], b[v], pu, pv);
+            let within_u = a[u].min(b[u]) <= pu && pu <= a[u].max(b[u]);
+            let within_v = a[v].min(b[v]) <= pv && pv <= a[v].max(b[v]);
 
-            if y0 <= py && y1 > py && side > 0.0 {
+            if side == 0.0 && within_u && within_v {
+                return 0;
+            }
+
+            if a[v] <= pv && b[v] > pv && side > 0.0 {
                 winding += 1;
-            } else if y0 > py && y1 <= py && side < 0.0 {
+            } else if a[v] > pv && b[v] <= pv && side < 0.0 {
                 winding -= 1;
             }
         }
 
-        winding != 0
+        if winding != 0 {
+            return 1;
+        }
+
+        -1
+    }
+
+    /// Return the exact winding-number test on x and y, boundary points inside.
+    pub fn point_in_polygon_2d(&self, p: &Point) -> bool {
+        Self::polygon_side_2d(&self.get_points(), 0, 1, p[0], p[1]) >= 0
+    }
+
+    /// Return 1 inside, 0 within tolerance of the boundary, -1 outside, with the point projected into the polyline's plane.
+    pub fn classify_point(&self, point: &Point, tolerance: f64) -> i32 {
+        let points = self.open_points();
+        let mut frame = Plane::invalid();
+        Plane::is_planar(&points, tolerance, Some(&mut frame));
+        let mut projected = point.clone();
+
+        if frame.is_valid() {
+            projected = frame.project(point);
+        }
+
+        for i in 0..points.len() {
+            let a = &points[i];
+            let b = &points[(i + 1) % points.len()];
+            let t = Self::closest_point_to_line(&projected, a, b);
+
+            if (&Self::point_at(a, b, t.clamp(0.0, 1.0)) - &projected).magnitude() <= tolerance {
+                return 0;
+            }
+        }
+
+        if !frame.is_valid() {
+            return -1;
+        }
+
+        let normal = frame.z_axis();
+        let mut axis = 0;
+
+        for k in 1..3 {
+            if normal[k].abs() > normal[axis].abs() {
+                axis = k;
+            }
+        }
+
+        let u = (axis + 1) % 3;
+        let v = (axis + 2) % 3;
+
+        Self::polygon_side_2d(&points, u, v, projected[u], projected[v])
+    }
+
+    /// Return whether every point lies within tolerance of one plane.
+    pub fn is_planar(&self, tolerance: f64) -> bool {
+        Plane::is_planar(&self.get_points(), tolerance, None)
     }
 
     /// Return the distance to the nearest segment, with its index and the closest point.

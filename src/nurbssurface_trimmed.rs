@@ -6,6 +6,7 @@
 )]
 use crate::closest::Closest;
 use crate::color::Color;
+use crate::exact_orientation::orient2d;
 use crate::mesh::Mesh;
 use crate::nurbscurve::NurbsCurve;
 use crate::nurbssurface::NurbsSurface;
@@ -60,7 +61,7 @@ fn point_in_polygon_2d(u: f64, v: f64, poly: &[Point]) -> bool {
         let y0 = poly[i][1];
         let x1 = poly[j][0];
         let y1 = poly[j][1];
-        let cross = (x1 - x0) * (v - y0) - (y1 - y0) * (u - x0);
+        let cross = orient2d(x0, y0, x1, y1, u, v);
 
         if y0 <= v && y1 > v && cross > 0.0 {
             winding += 1;
@@ -1558,9 +1559,9 @@ impl Delaunay2D {
             + (cdx * cdx + cdy * cdy) * (adx * bdy - bdx * ady)
     }
 
-    /// Twice the signed area of a, b, c.
+    /// Twice the signed area of a, b, c with an exact sign.
     fn orient2d(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64) -> f64 {
-        (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        orient2d(ax, ay, bx, by, cx, cy)
     }
 
     /// Construct with a super triangle around the box.

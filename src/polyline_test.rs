@@ -496,6 +496,127 @@ pub fn run_polyline_point_in_polygon_2d() -> TestResult {
     })
 }
 
+pub fn run_polyline_classify_point() -> TestResult {
+    MINI_TEST!("Classify Point", {
+        use crate::Point;
+        use crate::Polyline;
+
+        let sq = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(1.0, 1.0, 0.0),
+            Point::new(0.0, 1.0, 0.0),
+            Point::new(0.0, 0.0, 0.0),
+        ]);
+        let notch = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(3.0, 0.0, 0.0),
+            Point::new(3.0, 3.0, 0.0),
+            Point::new(2.0, 3.0, 0.0),
+            Point::new(2.0, 1.0, 0.0),
+            Point::new(1.0, 1.0, 0.0),
+            Point::new(1.0, 3.0, 0.0),
+            Point::new(0.0, 3.0, 0.0),
+            Point::new(0.0, 0.0, 0.0),
+        ]);
+        let wall = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(3.0, 3.0, 0.0),
+            Point::new(3.0, 3.0, 3.0),
+            Point::new(2.0, 2.0, 3.0),
+            Point::new(2.0, 2.0, 1.0),
+            Point::new(1.0, 1.0, 1.0),
+            Point::new(1.0, 1.0, 3.0),
+            Point::new(0.0, 0.0, 3.0),
+        ]);
+        let probes = vec![
+            Point::new(0.5, 0.5, 0.0),
+            Point::new(2.0, 2.0, 0.0),
+            Point::new(0.5, 0.0, 0.0),
+            Point::new(1.0, 1.0, 0.0),
+            Point::new(0.0, 0.3, 0.0),
+        ];
+        let mut agree = 0;
+
+        for probe in &probes {
+            if sq.point_in_polygon_2d(probe) == (sq.classify_point(probe, 0.0) >= 0) {
+                agree += 1;
+            }
+        }
+
+        MINI_CHECK!(sq.classify_point(&Point::new(0.5, 0.5, 0.0), 0.01) == 1);
+        MINI_CHECK!(sq.classify_point(&Point::new(2.0, 2.0, 0.0), 0.01) == -1);
+        MINI_CHECK!(sq.classify_point(&Point::new(0.5, 0.0, 0.0), 0.0) == 0);
+        MINI_CHECK!(sq.classify_point(&Point::new(1.0, 1.0, 0.0), 0.0) == 0);
+        MINI_CHECK!(sq.classify_point(&Point::new(0.5, 0.005, 0.0), 0.01) == 0);
+        MINI_CHECK!(sq.classify_point(&Point::new(0.5, 0.005, 0.0), 0.001) == 1);
+        MINI_CHECK!(sq.classify_point(&Point::new(0.5, -0.005, 0.0), 0.001) == -1);
+        MINI_CHECK!(agree == 5);
+        MINI_CHECK!(notch.classify_point(&Point::new(0.5, 2.0, 0.0), 0.01) == 1);
+        MINI_CHECK!(notch.classify_point(&Point::new(1.5, 2.0, 0.0), 0.01) == -1);
+        MINI_CHECK!(notch.classify_point(&Point::new(1.5, 1.0, 0.0), 0.01) == 0);
+        MINI_CHECK!(notch.classify_point(&Point::new(2.0, 3.0, 0.0), 0.01) == 0);
+        MINI_CHECK!(wall.classify_point(&Point::new(0.5, 0.5, 2.0), 0.01) == 1);
+        MINI_CHECK!(wall.classify_point(&Point::new(0.8, 0.2, 2.0), 0.01) == 1);
+        MINI_CHECK!(wall.classify_point(&Point::new(1.5, 1.5, 2.0), 0.01) == -1);
+        MINI_CHECK!(wall.classify_point(&Point::new(0.0, 0.0, 1.5), 0.01) == 0);
+        MINI_CHECK!(!wall.point_in_polygon_2d(&Point::new(0.8, 0.2, 2.0)));
+    })
+}
+
+REGISTER_MINI_TEST!(
+    "Polyline",
+    "Classify Point",
+    crate::polyline_test::run_polyline_classify_point
+);
+
+pub fn run_polyline_is_planar() -> TestResult {
+    MINI_TEST!("Is Planar", {
+        use crate::Point;
+        use crate::Polyline;
+
+        let skipped = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(2.0, 0.0, 0.0),
+            Point::new(0.0, 0.0, 1.0),
+            Point::new(0.0, 1.0, 1.0),
+            Point::new(1.0, 0.0, 1.0),
+        ]);
+        let tilted = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(2.0, 0.0, 2.0),
+            Point::new(2.0, 2.0, 2.0),
+            Point::new(0.0, 2.0, 0.0),
+            Point::new(0.0, 0.0, 0.0),
+        ]);
+        let collinear = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(1.0, 0.0, 0.0),
+            Point::new(3.0, 0.0, 0.0),
+        ]);
+        let warped = Polyline::new(vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(2.0, 0.0, 0.0),
+            Point::new(2.0, 2.0, 0.018),
+            Point::new(0.0, 2.0, 0.0),
+        ]);
+
+        MINI_CHECK!(!skipped.is_planar(0.01));
+        MINI_CHECK!(tilted.is_planar(1e-9));
+        MINI_CHECK!(collinear.is_planar(0.0));
+        MINI_CHECK!(warped.is_planar(0.01));
+        MINI_CHECK!(warped.is_planar(0.005));
+        MINI_CHECK!(!warped.is_planar(0.004));
+    })
+}
+
+REGISTER_MINI_TEST!(
+    "Polyline",
+    "Is Planar",
+    crate::polyline_test::run_polyline_is_planar
+);
+
 pub fn run_polyline_trim_rectangles_by_plane() -> TestResult {
     MINI_TEST!("Trim Rectangles By Plane", {
         use crate::Plane;

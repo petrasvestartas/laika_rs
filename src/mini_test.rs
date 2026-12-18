@@ -368,6 +368,7 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
     use crate::color_test::*;
     use crate::convex_hull_test::*;
     use crate::element_test::*;
+    use crate::exact_orientation_test::*;
     use crate::file_encoders_test::*;
     use crate::file_obj_test::*;
     use crate::file_step_test::*;
@@ -1189,6 +1190,11 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
         },
         RegisteredTest {
             group: "Line",
+            name: "Split At Crossings Endpoint Order",
+            func: run_line_split_at_crossings_endpoint_order,
+        },
+        RegisteredTest {
+            group: "Line",
             name: "Is Visible Round Trip",
             func: run_line_is_visible_round_trip,
         },
@@ -1292,6 +1298,16 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "Polyline",
             name: "Point In Polygon 2d",
             func: run_polyline_point_in_polygon_2d,
+        },
+        RegisteredTest {
+            group: "Polyline",
+            name: "Classify Point",
+            func: run_polyline_classify_point,
+        },
+        RegisteredTest {
+            group: "Polyline",
+            name: "Is Planar",
+            func: run_polyline_is_planar,
         },
         RegisteredTest {
             group: "Polyline",
@@ -1558,6 +1574,11 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "Plane",
             name: "Is Coplanar",
             func: run_plane_is_coplanar,
+        },
+        RegisteredTest {
+            group: "Plane",
+            name: "Is Planar",
+            func: run_plane_is_planar,
         },
         RegisteredTest {
             group: "Plane",
@@ -2451,6 +2472,11 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
         },
         RegisteredTest {
             group: "NurbsCurve",
+            name: "Is Planar",
+            func: run_nurbscurve_is_planar,
+        },
+        RegisteredTest {
+            group: "NurbsCurve",
             name: "Conversions",
             func: run_nurbscurve_conversions,
         },
@@ -2544,6 +2570,11 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "NurbsSurface",
             name: "Attributes",
             func: run_nurbssurface_attributes,
+        },
+        RegisteredTest {
+            group: "NurbsSurface",
+            name: "Is Planar",
+            func: run_nurbssurface_is_planar,
         },
         RegisteredTest {
             group: "NurbsSurface",
@@ -5330,6 +5361,17 @@ pub fn get_all_tests() -> Vec<RegisteredTest> {
             group: "SpatialRTree",
             name: "Search 100 Boxes",
             func: run_rtree_search_100_boxes,
+        },
+        // ExactOrientation tests
+        RegisteredTest {
+            group: "ExactOrientation",
+            name: "Orient2d Across Coordinate Ranges",
+            func: run_exact_orientation_orient2d_across_coordinate_ranges,
+        },
+        RegisteredTest {
+            group: "ExactOrientation",
+            name: "Orient2d Near Degenerate",
+            func: run_exact_orientation_orient2d_near_degenerate,
         },
         // Element tests
         RegisteredTest {
