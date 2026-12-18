@@ -2083,6 +2083,138 @@ pub fn run_mesh_section_by_plane_diagonal() -> TestResult {
     })
 }
 
+pub fn run_mesh_sections_by_planes() -> TestResult {
+    MINI_TEST!("Sections By Planes", {
+        use crate::Mesh;
+        use crate::Plane;
+        use crate::Point;
+        use crate::Vector;
+
+        let bx = Mesh::create_box(2.0, 2.0, 2.0);
+        let planes = vec![
+            Plane::from_point_normal(Point::new(0.0, 0.0, 0.0), Vector::new(0.0, 0.0, 1.0), None),
+            Plane::from_point_normal(Point::new(0.0, 0.0, 0.0), Vector::new(1.0, -1.0, 0.0), None),
+            Plane::from_point_normal(Point::new(0.0, 0.0, 5.0), Vector::new(0.0, 0.0, 1.0), None),
+            Plane::from_point_normal(Point::new(0.0, 0.0, 1.0), Vector::new(0.0, 0.0, 1.0), None),
+        ];
+        let sections = bx.sections_by_planes(&planes);
+
+        MINI_CHECK!(sections.len() == 4);
+        MINI_CHECK!(sections[0].len() == 1);
+        MINI_CHECK!(sections[2].is_empty());
+        MINI_CHECK!(sections[3].is_empty());
+
+        for k in 0..planes.len() {
+            let single = bx.section_by_plane(&planes[k]);
+            MINI_CHECK!(sections[k].len() == single.len());
+
+            for i in 0..single.len() {
+                MINI_CHECK!(sections[k][i] == single[i]);
+            }
+        }
+    })
+}
+
+pub fn run_mesh_sections_by_parallel_planes() -> TestResult {
+    MINI_TEST!("Sections By Parallel Planes", {
+        use crate::Mesh;
+        use crate::Plane;
+        use crate::Point;
+        use crate::Polyline;
+        use crate::Vector;
+
+        let bottom = vec![
+            Polyline::rectangle(
+                &Point::new(0.0, 0.0, 0.0),
+                &Vector::new(1.0, 0.0, 0.0),
+                &Vector::new(0.0, 1.0, 0.0),
+                4.0,
+                4.0,
+                true,
+            ),
+            Polyline::rectangle(
+                &Point::new(1.0, 1.0, 0.0),
+                &Vector::new(1.0, 0.0, 0.0),
+                &Vector::new(0.0, 1.0, 0.0),
+                2.0,
+                2.0,
+                true,
+            )
+            .reversed(),
+        ];
+        let top = vec![
+            Polyline::rectangle(
+                &Point::new(0.5, 0.0, 2.0),
+                &Vector::new(1.0, 0.0, 0.0),
+                &Vector::new(0.0, 1.0, 0.0),
+                4.0,
+                4.0,
+                true,
+            ),
+            Polyline::rectangle(
+                &Point::new(1.5, 1.0, 2.0),
+                &Vector::new(1.0, 0.0, 0.0),
+                &Vector::new(0.0, 1.0, 0.0),
+                2.0,
+                2.0,
+                true,
+            )
+            .reversed(),
+        ];
+        let tube = Mesh::loft(&bottom, &top, true, true);
+        let plane =
+            Plane::from_point_normal(Point::new(0.0, 0.0, 0.0), Vector::new(0.0, 0.0, 1.0), None);
+        let offsets = vec![1.5, -1.0, 0.0, 0.5, 2.0, 1.0, 3.0, 0.5];
+        let sections = tube.sections_by_parallel_planes(&plane, &offsets);
+
+        MINI_CHECK!(sections.len() == offsets.len());
+        MINI_CHECK!(sections[1].is_empty());
+        MINI_CHECK!(sections[2].is_empty());
+        MINI_CHECK!(sections[3].len() == 2);
+        MINI_CHECK!(sections[4].is_empty());
+        MINI_CHECK!(sections[6].is_empty());
+
+        for k in 0..offsets.len() {
+            let single = tube.section_by_plane(&plane.translate_by_normal(offsets[k]));
+            MINI_CHECK!(sections[k].len() == single.len());
+
+            for i in 0..single.len() {
+                MINI_CHECK!(sections[k][i] == single[i]);
+            }
+        }
+
+        let vertices = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(2.0, 0.0, 0.0),
+            Point::new(2.0, 2.0, 0.0),
+            Point::new(0.0, 2.0, 0.0),
+            Point::new(0.0, 0.0, 1.0),
+            Point::new(2.0, 0.0, 1.0),
+            Point::new(2.0, 2.0, 1.0),
+            Point::new(0.0, 2.0, 1.0),
+            Point::new(0.0, 0.0, 2.0),
+            Point::new(2.0, 0.0, 2.0),
+            Point::new(2.0, 2.0, 2.0),
+            Point::new(0.0, 2.0, 2.0),
+        ];
+        let mut faces: Vec<Vec<usize>> = vec![vec![0, 3, 2, 1], vec![8, 9, 10, 11]];
+
+        for k in 0..4 {
+            faces.push(vec![k, (k + 1) % 4, 4 + (k + 1) % 4, 4 + k]);
+            faces.push(vec![4 + k, 4 + (k + 1) % 4, 8 + (k + 1) % 4, 8 + k]);
+        }
+
+        let prism = Mesh::from_vertices_and_faces(vertices, faces);
+        let rings = prism.sections_by_parallel_planes(&plane, &[1.0, 0.5]);
+        let ring = prism.section_by_plane(&plane.translate_by_normal(1.0));
+
+        MINI_CHECK!(rings[0].len() == 1);
+        MINI_CHECK!(rings[0][0].point_count() == 5);
+        MINI_CHECK!(rings[0][0] == ring[0]);
+        MINI_CHECK!(rings[1].len() == 1);
+    })
+}
+
 pub fn run_mesh_volume_far_from_origin() -> TestResult {
     MINI_TEST!("Volume Far From Origin", {
         use crate::Mesh;
@@ -2218,6 +2350,52 @@ pub fn run_mesh_protobuf_roundtrip() -> TestResult {
 
         MINI_CHECK!(!loaded_holes.face_holes.is_empty());
         MINI_CHECK!(loaded_holes.face_holes[&hfk] == hmesh.face_holes[&hfk]);
+    })
+}
+
+pub fn run_mesh_protobuf_triangulate_faces() -> TestResult {
+    MINI_TEST!("Protobuf Triangulate Faces", {
+        use crate::Mesh;
+        use crate::Point;
+        use crate::mesh::QuadDiagonal;
+
+        let dart = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(4.0, 1.0, 0.0),
+            Point::new(0.0, 2.0, 0.0),
+            Point::new(0.5, 1.0, 0.0),
+        ];
+        let square = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(3.0, 0.0, 0.0),
+            Point::new(3.0, 1.0, 0.0),
+            Point::new(0.0, 1.0, 0.0),
+        ];
+        let notch = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(4.0, 0.0, 0.0),
+            Point::new(4.0, 4.0, 0.0),
+            Point::new(2.0, 1.0, 0.0),
+            Point::new(0.0, 4.0, 0.0),
+        ];
+        let concave = Mesh::from_vertices_and_faces(dart, vec![vec![0, 1, 2, 3]]);
+        let convex = Mesh::from_vertices_and_faces(square, vec![vec![0, 1, 2, 3]]);
+        let pentagon = Mesh::from_vertices_and_faces(notch, vec![vec![0, 1, 2, 3, 4]]);
+        let loaded_concave = Mesh::pb_loads(&concave.pb_dumps()).unwrap();
+        let loaded_convex = Mesh::pb_loads(&convex.pb_dumps()).unwrap();
+        let loaded_pentagon = Mesh::pb_loads(&pentagon.pb_dumps()).unwrap();
+        let expected = pentagon.face_triangles(0, QuadDiagonal::Shortest).unwrap();
+
+        MINI_CHECK!(concave.get_triangulation().is_empty());
+        MINI_CHECK!(loaded_concave.get_triangulation()[&0] == vec![[0, 1, 3], [1, 2, 3]]);
+        MINI_CHECK!(loaded_convex.get_triangulation().is_empty());
+        MINI_CHECK!(loaded_pentagon.get_triangulation()[&0] == expected);
+        MINI_CHECK!(
+            loaded_pentagon
+                .face_triangles(0, QuadDiagonal::Shortest)
+                .unwrap()
+                == expected
+        );
     })
 }
 
@@ -3174,6 +3352,176 @@ pub fn run_mesh_triangle_aabb_tree() -> TestResult {
     })
 }
 
+pub fn run_mesh_face_triangles() -> TestResult {
+    MINI_TEST!("Face Triangles", {
+        use crate::Mesh;
+        use crate::Point;
+        use crate::mesh::QuadDiagonal;
+
+        let dart = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(4.0, 1.0, 0.0),
+            Point::new(0.0, 2.0, 0.0),
+            Point::new(0.5, 1.0, 0.0),
+        ];
+        let mesh = Mesh::from_vertices_and_faces(dart, vec![vec![0, 1, 2, 3]]);
+        let shortest = mesh.face_triangles(0, QuadDiagonal::Shortest).unwrap();
+        let split02 = mesh.face_triangles(0, QuadDiagonal::Diagonal02).unwrap();
+        let split13 = mesh.face_triangles(0, QuadDiagonal::Diagonal13).unwrap();
+
+        MINI_CHECK!(shortest == vec![[0, 1, 3], [1, 2, 3]]);
+        MINI_CHECK!(split02 == vec![[0, 1, 2], [0, 2, 3]]);
+        MINI_CHECK!(split13 == shortest);
+        MINI_CHECK!(mesh.face_triangles(7, QuadDiagonal::Shortest).is_none());
+
+        let square = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(3.0, 0.0, 0.0),
+            Point::new(3.0, 1.0, 0.0),
+            Point::new(0.0, 1.0, 0.0),
+        ];
+        let mut stored = Mesh::from_vertices_and_faces(square, vec![vec![0, 1, 2, 3]]);
+        let tie = stored.face_triangles(0, QuadDiagonal::Shortest).unwrap();
+        stored.set_face_triangulation(0, vec![[0, 1, 3], [1, 2, 3]]);
+
+        MINI_CHECK!(tie == vec![[0, 1, 2], [0, 2, 3]]);
+        MINI_CHECK!(
+            stored.face_triangles(0, QuadDiagonal::Shortest).unwrap() == vec![[0, 1, 3], [1, 2, 3]]
+        );
+
+        let notch = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(4.0, 0.0, 0.0),
+            Point::new(4.0, 4.0, 0.0),
+            Point::new(2.0, 1.0, 0.0),
+            Point::new(0.0, 4.0, 0.0),
+        ];
+        let pentagon = Mesh::from_vertices_and_faces(notch.clone(), vec![vec![0, 1, 2, 3, 4]]);
+        let triangles = pentagon.face_triangles(0, QuadDiagonal::Shortest).unwrap();
+
+        MINI_CHECK!(triangles.len() == 3);
+
+        for t in &triangles {
+            let normal = (&notch[t[1]] - &notch[t[0]]).cross(&(&notch[t[2]] - &notch[t[0]]));
+            MINI_CHECK!(normal[2] > 0.0);
+        }
+    })
+}
+
+pub fn run_mesh_ray_concave_quad() -> TestResult {
+    MINI_TEST!("Ray Concave Quad", {
+        use crate::Line;
+        use crate::Mesh;
+        use crate::Point;
+        use crate::Tolerance;
+        use crate::intersection;
+
+        let dart = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(4.0, 1.0, 0.0),
+            Point::new(0.0, 2.0, 0.0),
+            Point::new(0.5, 1.0, 0.0),
+        ];
+        let mesh = Mesh::from_vertices_and_faces(dart, vec![vec![0, 1, 2, 3]]);
+        let notch = Line::new(0.1, 1.0, 1.0, 0.1, 1.0, -1.0);
+        let inside = Line::new(2.0, 1.0, 1.0, 2.0, 1.0, -1.0);
+        let bvh_notch = intersection::ray_mesh_bvh(&notch, &mesh, Tolerance::ZERO_TOLERANCE, false)
+            .unwrap_or_default();
+        let bvh_inside =
+            intersection::ray_mesh_bvh(&inside, &mesh, Tolerance::ZERO_TOLERANCE, false)
+                .unwrap_or_default();
+        let brute_notch = intersection::ray_mesh(&notch, &mesh, Tolerance::ZERO_TOLERANCE, false)
+            .unwrap_or_default();
+        let brute_inside = intersection::ray_mesh(&inside, &mesh, Tolerance::ZERO_TOLERANCE, false)
+            .unwrap_or_default();
+
+        MINI_CHECK!(bvh_notch.is_empty());
+        MINI_CHECK!(brute_notch.is_empty());
+        MINI_CHECK!(bvh_inside.len() == 1);
+        MINI_CHECK!(brute_inside.len() == 1);
+        MINI_CHECK!(TOLERANCE.is_close(bvh_inside[0][2], 0.0));
+    })
+}
+
+pub fn run_mesh_signed_distance() -> TestResult {
+    MINI_TEST!("Signed Distance", {
+        use crate::Mesh;
+        use crate::Point;
+        use crate::Tolerance;
+
+        let mut cube = Mesh::create_box(1.0, 1.0, 1.0);
+        let points = vec![
+            Point::new(0.0, 0.0, 0.0),
+            Point::new(2.0, 0.0, 0.0),
+            Point::new(0.5, 0.1, 0.2),
+            Point::new(0.6, 0.6, 0.0),
+            Point::new(0.45, 0.4, 0.0),
+            Point::new(0.6, 0.6, 0.6),
+            Point::new(0.45, 0.45, 0.4),
+            Point::new(0.5, 0.5, 0.5),
+        ];
+        let result = cube.signed_distance(&points, true, false);
+        let plain = cube.signed_distance(&points, false, false);
+
+        MINI_CHECK!(TOLERANCE.is_close(result.distances[0], -0.5));
+        MINI_CHECK!(TOLERANCE.is_close(result.distances[1], 1.5));
+        MINI_CHECK!(result.distances[2].abs() < Tolerance::ZERO_TOLERANCE);
+        MINI_CHECK!(TOLERANCE.is_close(result.distances[3], 0.02f64.sqrt()));
+        MINI_CHECK!(TOLERANCE.is_close(result.distances[4], -0.05));
+        MINI_CHECK!(TOLERANCE.is_close(result.distances[5], 0.03f64.sqrt()));
+        MINI_CHECK!(TOLERANCE.is_close(result.distances[6], -0.05));
+        MINI_CHECK!(result.distances[7].abs() < Tolerance::ZERO_TOLERANCE);
+        MINI_CHECK!(TOLERANCE.is_close(result.points[1][0], 0.5));
+        MINI_CHECK!(TOLERANCE.is_close(result.points[3][1], 0.5));
+        MINI_CHECK!(result.faces.len() == points.len());
+        MINI_CHECK!(plain.distances == result.distances);
+        MINI_CHECK!(plain.points.is_empty());
+
+        let mut grid = Vec::new();
+
+        for i in 0..3000 {
+            let i = i as f64;
+            grid.push(Point::new(
+                -1.0 + 0.001 * i,
+                0.3 - 0.0002 * i,
+                0.0005 * i - 0.7,
+            ));
+        }
+
+        let serial = cube.signed_distance(&grid, true, false);
+        let threaded = cube.signed_distance(&grid, true, true);
+
+        MINI_CHECK!(serial.distances == threaded.distances);
+        MINI_CHECK!(serial.faces == threaded.faces);
+    })
+}
+
+pub fn run_mesh_signed_distance_open() -> TestResult {
+    MINI_TEST!("Signed Distance Open", {
+        use crate::Mesh;
+        use crate::Point;
+
+        let mut bx = Mesh::create_box(1.0, 1.0, 1.0);
+        bx.remove_face(bx.faces()[0]);
+        let result = bx.signed_distance(
+            &[Point::new(0.0, 0.0, 0.0), Point::new(0.0, 0.0, 2.0)],
+            false,
+            false,
+        );
+        let mut empty = Mesh::new();
+
+        MINI_CHECK!(!bx.is_closed());
+        MINI_CHECK!(TOLERANCE.is_close(result.distances[0], 0.5));
+        MINI_CHECK!(TOLERANCE.is_close(result.distances[1], 1.5));
+        MINI_CHECK!(
+            empty
+                .signed_distance(&[Point::new(0.0, 0.0, 0.0)], false, false)
+                .distances[0]
+                .is_infinite()
+        );
+    })
+}
+
 REGISTER_MINI_TEST!(
     "Mesh",
     "Constructor",
@@ -3286,6 +3634,16 @@ REGISTER_MINI_TEST!(
 );
 REGISTER_MINI_TEST!(
     "Mesh",
+    "Sections By Planes",
+    crate::mesh_test::run_mesh_sections_by_planes
+);
+REGISTER_MINI_TEST!(
+    "Mesh",
+    "Sections By Parallel Planes",
+    crate::mesh_test::run_mesh_sections_by_parallel_planes
+);
+REGISTER_MINI_TEST!(
+    "Mesh",
     "Volume Far From Origin",
     crate::mesh_test::run_mesh_volume_far_from_origin
 );
@@ -3298,6 +3656,11 @@ REGISTER_MINI_TEST!(
     "Mesh",
     "Protobuf Roundtrip",
     crate::mesh_test::run_mesh_protobuf_roundtrip
+);
+REGISTER_MINI_TEST!(
+    "Mesh",
+    "Protobuf Triangulate Faces",
+    crate::mesh_test::run_mesh_protobuf_triangulate_faces
 );
 REGISTER_MINI_TEST!(
     "Mesh",
@@ -3518,6 +3881,26 @@ REGISTER_MINI_TEST!(
     "Mesh",
     "Triangle Aabb Tree",
     crate::mesh_test::run_mesh_triangle_aabb_tree
+);
+REGISTER_MINI_TEST!(
+    "Mesh",
+    "Face Triangles",
+    crate::mesh_test::run_mesh_face_triangles
+);
+REGISTER_MINI_TEST!(
+    "Mesh",
+    "Ray Concave Quad",
+    crate::mesh_test::run_mesh_ray_concave_quad
+);
+REGISTER_MINI_TEST!(
+    "Mesh",
+    "Signed Distance",
+    crate::mesh_test::run_mesh_signed_distance
+);
+REGISTER_MINI_TEST!(
+    "Mesh",
+    "Signed Distance Open",
+    crate::mesh_test::run_mesh_signed_distance_open
 );
 
 pub fn run_mesh_offset() -> TestResult {
