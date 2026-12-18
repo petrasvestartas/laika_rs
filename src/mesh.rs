@@ -6194,10 +6194,18 @@ impl Mesh {
     // ═══════════════════════════════════════════════════════════════════════════
     /// Transform every vertex in place and drop the triangle caches; always true.
     pub fn transform(&mut self, xf: &Xform) -> bool {
-        for vdata in self.vertex.values_mut() {
-            let mut point = vdata.position();
-            point.transform(xf);
-            vdata.set_position(point);
+        let mut coords = Vec::with_capacity(self.vertex.len() * 3);
+
+        for vdata in self.vertex.values() {
+            coords.extend_from_slice(&[vdata.x, vdata.y, vdata.z]);
+        }
+
+        xf.transform_points(&mut coords);
+
+        for (vdata, p) in self.vertex.values_mut().zip(coords.chunks_exact(3)) {
+            vdata.x = p[0];
+            vdata.y = p[1];
+            vdata.z = p[2];
         }
 
         self.clear_triangle_bvh();

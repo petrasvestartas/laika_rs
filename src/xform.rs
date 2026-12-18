@@ -734,7 +734,7 @@ impl Xform {
         let z = self.m[2] * p[0] + self.m[6] * p[1] + self.m[10] * p[2] + self.m[14];
         let w = self.m[3] * p[0] + self.m[7] * p[1] + self.m[11] * p[2] + self.m[15];
 
-        if w.abs() < 1e-12 {
+        if w.abs() < Tolerance::ZERO_TOLERANCE {
             return Point::new(x, y, z);
         }
 
@@ -748,6 +748,91 @@ impl Xform {
         let z = self.m[2] * v[0] + self.m[6] * v[1] + self.m[10] * v[2];
 
         Vector::new(x, y, z)
+    }
+
+    /// Transform a flat [x, y, z, ...] point buffer in place, dividing by w when projective.
+    pub fn transform_points(&self, coords: &mut [f64]) {
+        let m = &self.m;
+        let n = coords.len() - coords.len() % 3;
+        let c = &mut coords[..n];
+
+        if m[3] == 0.0 && m[7] == 0.0 && m[11] == 0.0 && m[15] == 1.0 {
+            for p in c.chunks_exact_mut(3) {
+                let x = p[0];
+                let y = p[1];
+                let z = p[2];
+                p[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
+                p[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+                p[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+            }
+            return;
+        }
+
+        for p in c.chunks_exact_mut(3) {
+            let x = p[0];
+            let y = p[1];
+            let z = p[2];
+            let w = m[3] * x + m[7] * y + m[11] * z + m[15];
+            let d = if w.abs() < Tolerance::ZERO_TOLERANCE { 1.0 } else { w };
+            p[0] = (m[0] * x + m[4] * y + m[8] * z + m[12]) / d;
+            p[1] = (m[1] * x + m[5] * y + m[9] * z + m[13]) / d;
+            p[2] = (m[2] * x + m[6] * y + m[10] * z + m[14]) / d;
+        }
+    }
+
+    /// Transform a flat [x, y, z, ...] vector buffer in place with rotation and scale only.
+    pub fn transform_vectors(&self, coords: &mut [f64]) {
+        let m = &self.m;
+        let n = coords.len() - coords.len() % 3;
+
+        for p in coords[..n].chunks_exact_mut(3) {
+            let x = p[0];
+            let y = p[1];
+            let z = p[2];
+            p[0] = m[0] * x + m[4] * y + m[8] * z;
+            p[1] = m[1] * x + m[5] * y + m[9] * z;
+            p[2] = m[2] * x + m[6] * y + m[10] * z;
+        }
+    }
+
+    /// Transform a flat [x, y, z, ...] normal buffer in place by the inverse transpose and unitize.
+    pub fn transform_normals(&self, coords: &mut [f64]) {
+        // Cofactor matrix of the linear part: det * inverse transpose, sign-corrected so mirrors keep orientation.
+        let m = &self.m;
+        let c00 = m[5] * m[10] - m[9] * m[6];
+        let c01 = m[9] * m[2] - m[1] * m[10];
+        let c02 = m[1] * m[6] - m[5] * m[2];
+        let c10 = m[8] * m[6] - m[4] * m[10];
+        let c11 = m[0] * m[10] - m[8] * m[2];
+        let c12 = m[4] * m[2] - m[0] * m[6];
+        let c20 = m[4] * m[9] - m[8] * m[5];
+        let c21 = m[8] * m[1] - m[0] * m[9];
+        let c22 = m[0] * m[5] - m[4] * m[1];
+        let s = if m[0] * c00 + m[4] * c01 + m[8] * c02 < 0.0 { -1.0 } else { 1.0 };
+        let n = coords.len() - coords.len() % 3;
+
+        for p in coords[..n].chunks_exact_mut(3) {
+            let x = s * (c00 * p[0] + c01 * p[1] + c02 * p[2]);
+            let y = s * (c10 * p[0] + c11 * p[1] + c12 * p[2]);
+            let z = s * (c20 * p[0] + c21 * p[1] + c22 * p[2]);
+            let length = (x * x + y * y + z * z).sqrt();
+            let d = if length > 0.0 { length } else { 1.0 };
+            p[0] = x / d;
+            p[1] = y / d;
+            p[2] = z / d;
+        }
+    }
+
+    /// Map a flat [x, y, z, ...] world point buffer in place to coordinates in the frame.
+    pub fn world_to_frame_points(frame: &Plane, coords: &mut [f64]) {
+        Self::world_to_frame(&frame.origin(), &frame.x_axis(), &frame.y_axis(), &frame.z_axis())
+            .transform_points(coords);
+    }
+
+    /// Map a flat [x, y, z, ...] buffer of frame coordinates in place to world points.
+    pub fn frame_to_world_points(frame: &Plane, coords: &mut [f64]) {
+        Self::frame_to_world(&frame.origin(), &frame.x_axis(), &frame.y_axis(), &frame.z_axis())
+            .transform_points(coords);
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

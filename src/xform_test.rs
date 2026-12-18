@@ -634,6 +634,149 @@ pub fn run_xform_transform_vector() -> TestResult {
     })
 }
 
+pub fn run_xform_transform_points() -> TestResult {
+    MINI_TEST!("Transform Points", {
+        use crate::Point;
+        use crate::Xform;
+
+        let xf = Xform::translation(10.0, 20.0, 30.0) * Xform::scale_xyz(2.0, 3.0, 4.0);
+        let mut coords = vec![1.0, 1.0, 1.0, -1.0, 0.5, 2.0];
+        xf.transform_points(&mut coords);
+
+        let mut pr = Xform::identity();
+        pr.m[11] = -1.0;
+        pr.m[15] = 0.0;
+        let mut projective = vec![1.0, 1.0, 2.0, 3.0, 4.0, 0.0];
+        pr.transform_points(&mut projective);
+
+        let mut near = Xform::identity();
+        near.m[15] = 1e-11;
+        let mut tiny = vec![1.0, 2.0, 3.0];
+        near.transform_points(&mut tiny);
+        let p_tiny = Point::new(1.0, 2.0, 3.0).transformed(&near);
+        let q_tiny = near.transform_point(&Point::new(1.0, 2.0, 3.0));
+
+        let mut many = vec![0.0; 3000];
+        for i in 0..many.len() {
+            many[i] = 0.5 * i as f64 - 400.0;
+        }
+        let mut many_affine = many.clone();
+        let mut many_projective = many.clone();
+        xf.transform_points(&mut many_affine);
+        pr.transform_points(&mut many_projective);
+        let mut same = true;
+        for i in (0..many.len()).step_by(3) {
+            let p = Point::new(many[i], many[i + 1], many[i + 2]);
+            same = same && TOLERANCE.is_point_close(&Point::new(many_affine[i], many_affine[i + 1], many_affine[i + 2]), &xf.transform_point(&p));
+            same = same && TOLERANCE.is_point_close(&Point::new(many_projective[i], many_projective[i + 1], many_projective[i + 2]), &p.transformed(&pr));
+        }
+
+        let mut empty: Vec<f64> = Vec::new();
+        xf.transform_points(&mut empty);
+
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(coords[0], coords[1], coords[2]), &Point::new(12.0, 23.0, 34.0)));
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(coords[3], coords[4], coords[5]), &Point::new(8.0, 21.5, 38.0)));
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(projective[0], projective[1], projective[2]), &Point::new(-0.5, -0.5, -1.0)));
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(projective[3], projective[4], projective[5]), &Point::new(3.0, 4.0, 0.0)));
+        MINI_CHECK!(tiny[0] == p_tiny[0] && tiny[1] == p_tiny[1] && tiny[2] == p_tiny[2]);
+        MINI_CHECK!(tiny[0] == q_tiny[0] && tiny[1] == q_tiny[1] && tiny[2] == q_tiny[2]);
+        MINI_CHECK!(TOLERANCE.is_close(tiny[0], 1e11));
+        MINI_CHECK!(same);
+        MINI_CHECK!(empty.is_empty());
+    })
+}
+
+pub fn run_xform_transform_vectors() -> TestResult {
+    MINI_TEST!("Transform Vectors", {
+        use crate::Vector;
+        use crate::Xform;
+
+        let xf = Xform::translation(10.0, 20.0, 30.0) * Xform::scale_xyz(2.0, 3.0, 4.0);
+        let mut coords = vec![1.0, 1.0, 1.0, 0.0, -1.0, 0.5];
+        xf.transform_vectors(&mut coords);
+        let v = xf.transform_vector(&Vector::new(0.0, -1.0, 0.5));
+
+        let mut empty: Vec<f64> = Vec::new();
+        xf.transform_vectors(&mut empty);
+
+        MINI_CHECK!(TOLERANCE.is_vector_close(&Vector::new(coords[0], coords[1], coords[2]), &Vector::new(2.0, 3.0, 4.0)));
+        MINI_CHECK!(TOLERANCE.is_vector_close(&Vector::new(coords[3], coords[4], coords[5]), &v));
+        MINI_CHECK!(empty.is_empty());
+    })
+}
+
+pub fn run_xform_transform_normals() -> TestResult {
+    MINI_TEST!("Transform Normals", {
+        use crate::Vector;
+        use crate::Xform;
+
+        let xf = Xform::translation(10.0, 20.0, 30.0) * Xform::scale_xyz(2.0, 1.0, 1.0);
+        let mut coords = vec![1.0, 1.0, 0.0, 0.0, 0.0, 3.0];
+        xf.transform_normals(&mut coords);
+        let tangent = xf.transform_vector(&Vector::new(1.0, -1.0, 0.0));
+        let normal = Vector::new(coords[0], coords[1], coords[2]);
+
+        let mirror = Xform::scale_xyz(-1.0, 1.0, 1.0);
+        let mut mirrored = vec![1.0, 0.0, 0.0];
+        mirror.transform_normals(&mut mirrored);
+
+        let mut empty: Vec<f64> = Vec::new();
+        xf.transform_normals(&mut empty);
+
+        MINI_CHECK!(TOLERANCE.is_vector_close(&normal, &Vector::new(1.0, 2.0, 0.0).normalized()));
+        MINI_CHECK!(TOLERANCE.is_close(normal.dot(&tangent), 0.0));
+        MINI_CHECK!(TOLERANCE.is_vector_close(&Vector::new(coords[3], coords[4], coords[5]), &Vector::new(0.0, 0.0, 1.0)));
+        MINI_CHECK!(TOLERANCE.is_vector_close(&Vector::new(mirrored[0], mirrored[1], mirrored[2]), &Vector::new(-1.0, 0.0, 0.0)));
+        MINI_CHECK!(empty.is_empty());
+    })
+}
+
+pub fn run_xform_world_to_frame_points() -> TestResult {
+    MINI_TEST!("World To Frame Points", {
+        use crate::Plane;
+        use crate::Point;
+        use crate::Vector;
+        use crate::Xform;
+
+        let frame = Plane::new(Point::new(1.0, 2.0, 3.0), Vector::new(0.0, 1.0, 0.0), Vector::new(0.0, 0.0, 1.0));
+        let mut coords = vec![1.0, 4.0, 6.0, 1.0, 2.0, 3.0];
+        Xform::world_to_frame_points(&frame, &mut coords);
+        let xf = Xform::world_to_frame(&frame.origin(), &frame.x_axis(), &frame.y_axis(), &frame.z_axis());
+        let p = Point::new(1.0, 4.0, 6.0).transformed(&xf);
+
+        let mut empty: Vec<f64> = Vec::new();
+        Xform::world_to_frame_points(&frame, &mut empty);
+
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(coords[0], coords[1], coords[2]), &Point::new(2.0, 3.0, 0.0)));
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(coords[0], coords[1], coords[2]), &p));
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(coords[3], coords[4], coords[5]), &Point::new(0.0, 0.0, 0.0)));
+        MINI_CHECK!(empty.is_empty());
+    })
+}
+
+pub fn run_xform_frame_to_world_points() -> TestResult {
+    MINI_TEST!("Frame To World Points", {
+        use crate::Plane;
+        use crate::Point;
+        use crate::Vector;
+        use crate::Xform;
+
+        let frame = Plane::new(Point::new(1.0, 2.0, 3.0), Vector::new(0.0, 1.0, 0.0), Vector::new(0.0, 0.0, 1.0));
+        let mut coords = vec![2.0, 3.0, 0.0, 0.0, 0.0, 0.0];
+        Xform::frame_to_world_points(&frame, &mut coords);
+        let mut roundtrip = coords.clone();
+        Xform::world_to_frame_points(&frame, &mut roundtrip);
+
+        let mut empty: Vec<f64> = Vec::new();
+        Xform::frame_to_world_points(&frame, &mut empty);
+
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(coords[0], coords[1], coords[2]), &Point::new(1.0, 4.0, 6.0)));
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(coords[3], coords[4], coords[5]), &Point::new(1.0, 2.0, 3.0)));
+        MINI_CHECK!(TOLERANCE.is_point_close(&Point::new(roundtrip[0], roundtrip[1], roundtrip[2]), &Point::new(2.0, 3.0, 0.0)));
+        MINI_CHECK!(empty.is_empty());
+    })
+}
+
 pub fn run_xform_transform_geometry() -> TestResult {
     MINI_TEST!("Transform Geometry", {
         use crate::Line;
@@ -976,6 +1119,31 @@ REGISTER_MINI_TEST!(
     "Xform",
     "Transform Vector",
     crate::xform_test::run_xform_transform_vector
+);
+REGISTER_MINI_TEST!(
+    "Xform",
+    "Transform Points",
+    crate::xform_test::run_xform_transform_points
+);
+REGISTER_MINI_TEST!(
+    "Xform",
+    "Transform Vectors",
+    crate::xform_test::run_xform_transform_vectors
+);
+REGISTER_MINI_TEST!(
+    "Xform",
+    "Transform Normals",
+    crate::xform_test::run_xform_transform_normals
+);
+REGISTER_MINI_TEST!(
+    "Xform",
+    "World To Frame Points",
+    crate::xform_test::run_xform_world_to_frame_points
+);
+REGISTER_MINI_TEST!(
+    "Xform",
+    "Frame To World Points",
+    crate::xform_test::run_xform_frame_to_world_points
 );
 REGISTER_MINI_TEST!(
     "Xform",
