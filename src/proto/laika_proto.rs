@@ -340,7 +340,7 @@ pub struct NurbsCurve {
     #[prost(bool, optional, tag = "16")]
     pub is_locked: ::core::option::Option<bool>,
 }
-/// TopoDS_Shape: an oriented reference to a sub-shape (index into the owning table).
+/// An oriented reference to a sub-shape (index into the owning table).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct BRepRef {
     #[prost(int32, tag = "1")]
@@ -348,7 +348,7 @@ pub struct BRepRef {
     #[prost(enumeration = "BRepOrientation", tag = "2")]
     pub orientation: i32,
 }
-/// Geom_Curve kept as its kind in its true parameter t over \[t0, t1\], with e(t) = cos t x + sin t y:
+/// A curve kept as its kind in its true parameter t over \[t0, t1\], with e(t) = cos t x + sin t y:
 /// line origin + t x; circle origin + radius e(t); ellipse origin + radius cos t x + minor sin t y;
 /// parabola origin + t t / (4 radius) x + t y; hyperbola origin + radius cosh t x + minor sinh t y.
 /// A NURBS curve is in nurbs alone. A pcurve lies in the plane (u, v, 0) of its surface's parameters.
@@ -373,7 +373,7 @@ pub struct BRepCurve {
     #[prost(double, tag = "9")]
     pub t1: f64,
 }
-/// Geom_Surface kept as its kind in its true parameters over \[u0, u1\] x \[v0, v1\], with e(u) = cos u x + sin u y:
+/// A surface kept as its kind in its true parameters over \[u0, u1\] x \[v0, v1\], with e(u) = cos u x + sin u y:
 /// plane origin + u x + v y; cylinder origin + radius e(u) + v z; cone origin + (radius + v sin minor) e(u) + v cos minor z;
 /// sphere origin + radius cos v e(u) + radius sin v z; torus origin + (radius + minor cos v) e(u) + minor sin v z;
 /// revolution the profile turned about the axis z through origin by u; extrusion the profile moved by v along z.
@@ -407,7 +407,7 @@ pub struct BRepSurface {
     #[prost(message, optional, tag = "13")]
     pub profile: ::core::option::Option<BRepCurve>,
 }
-/// BRep_TVertex: guid and attributes_json (a JSON object) give it an identity of its own.
+/// A vertex: guid and attributes_json (a JSON object) give it an identity of its own.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepVertex {
     #[prost(message, optional, tag = "1")]
@@ -419,7 +419,7 @@ pub struct BRepVertex {
     #[prost(string, tag = "4")]
     pub attributes_json: ::prost::alloc::string::String,
 }
-/// BRep_CurveOnSurface / BRep_CurveOnClosedSurface: curve_2d_index_2 is the pcurve of the
+/// Where an edge lies on a surface: curve_2d_index_2 is the pcurve of the
 /// REVERSED use of the edge on a closed surface (seam); -1 otherwise. range and range_2 (two
 /// values, or none for the whole pcurve) are the parts of the pcurves in use.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -435,7 +435,7 @@ pub struct BRepCurveOnSurface {
     #[prost(double, repeated, tag = "5")]
     pub range_2: ::prost::alloc::vec::Vec<f64>,
 }
-/// BRep_TEdge: curve_3d_index is -1 for a degenerated edge (pole/apex); range (two values, or
+/// An edge: curve_3d_index is -1 for a degenerated edge (pole/apex); range (two values, or
 /// none for the whole curve) is the part of the 3D curve the edge runs over.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepEdge {
@@ -458,13 +458,13 @@ pub struct BRepEdge {
     #[prost(string, tag = "9")]
     pub attributes_json: ::prost::alloc::string::String,
 }
-/// TopoDS_TWire
+/// A wire: oriented edge uses in order
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepWire {
     #[prost(message, repeated, tag = "1")]
     pub edges: ::prost::alloc::vec::Vec<BRepRef>,
 }
-/// BRep_TFace: the first wire is the outer boundary.
+/// A face: the first wire is the outer boundary.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepFace {
     #[prost(int32, tag = "1")]
@@ -480,13 +480,13 @@ pub struct BRepFace {
     #[prost(string, tag = "6")]
     pub attributes_json: ::prost::alloc::string::String,
 }
-/// TopoDS_TShell
+/// A shell: oriented face uses
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepShell {
     #[prost(message, repeated, tag = "1")]
     pub faces: ::prost::alloc::vec::Vec<BRepRef>,
 }
-/// TopoDS_TSolid
+/// A solid: oriented shell uses
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRepSolid {
     #[prost(message, repeated, tag = "1")]
@@ -506,7 +506,7 @@ pub struct BRepExact {
     #[prost(message, repeated, tag = "4")]
     pub edges: ::prost::alloc::vec::Vec<BRepEdge>,
 }
-/// TopoDS_Compound: the free shapes are those no parent references. The pools hold NURBS, which
+/// A whole model: the free shapes are those no parent references. The pools hold NURBS, which
 /// every reader takes; exact, when present, holds the same BRep with analytic geometry.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct BRep {
@@ -581,7 +581,7 @@ impl BRepOrientation {
         }
     }
 }
-/// Geom_Curve kinds.
+/// Curve kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum BRepCurveKind {
@@ -620,7 +620,7 @@ impl BRepCurveKind {
         }
     }
 }
-/// Geom_Surface kinds.
+/// Surface kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum BRepSurfaceKind {

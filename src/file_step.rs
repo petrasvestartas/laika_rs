@@ -2018,7 +2018,7 @@ fn loops_bounds(loops: &[Loop]) -> (f64, f64, f64, f64) {
     (umin, umax, vmin, vmax)
 }
 
-/// Mark the loop with the largest uv extent as outer when none is marked (OCCT and FreeCAD write FACE_BOUND for the outer boundary).
+/// Mark the loop with the largest uv extent as outer when none is marked (some writers use FACE_BOUND for the outer boundary).
 fn pick_outer_loop(loops: &mut [Loop]) {
     for l in loops.iter() {
         if l.is_outer {

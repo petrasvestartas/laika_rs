@@ -167,7 +167,7 @@ impl NurbsCurve {
         curve
     }
 
-    /// Construct an interpolated cubic through points; Rhino (Bessel) or Occt (Lagrange) end tangents.
+    /// Construct an interpolated cubic through points; Bessel or Lagrange end tangents.
     pub fn create_interpolated(
         points: &[Point],
         parameterization: CurveNurbsKnotStyle,
@@ -201,7 +201,7 @@ impl NurbsCurve {
         Self::create_interpolated_clamped(points, parameterization, end_condition)
     }
 
-    /// Construct from poles, weights, distinct knots and multiplicities (OCCT convention).
+    /// Construct from poles, weights, distinct knots and multiplicities.
     pub fn create_from_parameters(
         points: &[Point],
         weights: &[f64],
@@ -3262,7 +3262,7 @@ impl NurbsCurve {
         }
     }
 
-    /// Return the derivative at t of the Lagrange polynomial through m points from i0 (OCCT BuildTangents).
+    /// Return the derivative at t of the Lagrange polynomial through m points from i0.
     fn lagrange_tangent(points: &[Point], params: &[f64], i0: usize, m: usize, t: f64) -> Vector {
         let mut result = Vector::new(0.0, 0.0, 0.0);
 

@@ -123,7 +123,7 @@ fn in_range(index: i32, count: usize) -> bool {
 // ═══════════════════════════════════════════════════════════════════════════
 // Shapes
 // ═══════════════════════════════════════════════════════════════════════════
-/// TopoDS_Shape: an oriented reference to a sub-shape (index into the owning table)
+/// An oriented reference to a sub-shape (index into the owning table)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BRepRef {
     pub index: i32,                   // Index into the owning table.
@@ -137,7 +137,7 @@ impl BRepRef {
     }
 }
 
-/// BRep_TVertex
+/// A vertex: a point with its tolerance
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRepVertex {
     pub point: Point,            // Position.
@@ -146,7 +146,7 @@ pub struct BRepVertex {
     pub attributes_json: String, // User attributes as a JSON object, empty when none.
 }
 
-/// BRep_CurveOnSurface: curve_2d_index_2 is the pcurve of the REVERSED use on a closed surface (seam), -1 otherwise; pcurves run in the edge's own direction
+/// Where an edge lies on a surface: curve_2d_index_2 is the pcurve of the REVERSED use on a closed surface (seam), -1 otherwise; pcurves run in the edge's own direction
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRepCurveOnSurface {
     pub surface_index: i32,    // Surface the pcurve lies on.
@@ -154,7 +154,7 @@ pub struct BRepCurveOnSurface {
     pub curve_2d_index_2: i32, // Reversed use on a seam, else -1.
 }
 
-/// BRep_TEdge: curve_3d_index is -1 for a degenerated edge (sphere pole, cone apex)
+/// An edge: curve_3d_index is -1 for a degenerated edge (sphere pole, cone apex)
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRepEdge {
     pub curve_3d_index: i32,              // 3D curve, -1 when degenerated.
@@ -167,13 +167,13 @@ pub struct BRepEdge {
     pub attributes_json: String,          // User attributes as a JSON object, empty when none.
 }
 
-/// TopoDS_TWire
+/// A wire: oriented edge uses in order
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRepWire {
     pub edges: Vec<BRepRef>, // Traversal order.
 }
 
-/// BRep_TFace: the first wire is the outer boundary; facecolor None means unset
+/// A face: the first wire is the outer boundary; facecolor None means unset
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRepFace {
     pub surface_index: i32,       // Underlying surface.
@@ -184,13 +184,13 @@ pub struct BRepFace {
     pub attributes_json: String,  // User attributes as a JSON object, empty when none.
 }
 
-/// TopoDS_TShell
+/// A shell: oriented face uses
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRepShell {
     pub faces: Vec<BRepRef>, // Oriented faces.
 }
 
-/// TopoDS_TSolid
+/// A solid: oriented shell uses
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRepSolid {
     pub shells: Vec<BRepRef>, // Outer first.
@@ -714,7 +714,7 @@ fn face_components(
     components
 }
 
-/// BRepBuilderAPI_Sewing + MakeSolid for free faces: when every edge is shared by exactly two face uses, one shell per connected component wound outward and one solid per shell
+/// Join free faces into shells and solids: when every edge is shared by exactly two face uses, one shell per connected component wound outward and one solid per shell
 fn close_free_faces(b: &mut BRep) {
     let nf = b.face_count();
 
@@ -3464,7 +3464,7 @@ fn winding(mesh: &Mesh, point: &Point) -> f64 {
 // ═══════════════════════════════════════════════════════════════════════════
 // BRep
 // ═══════════════════════════════════════════════════════════════════════════
-/// Boundary representation after OCCT's TopoDS/BRep model: geometry pools, indexed shape tables, every parent -> child link a BRepRef carrying the orientation
+/// Boundary representation: geometry pools, indexed shape tables, every parent -> child link a BRepRef carrying the orientation
 #[derive(Debug, Clone)]
 pub struct BRep {
     guid: std::sync::OnceLock<String>, // Lazily minted GUID.
@@ -4030,7 +4030,7 @@ impl BRep {
         true
     }
 
-    /// BRep_Tool::IsClosed(shell): every non-degenerated edge is used exactly twice by the shell's faces (a seam counts twice through its two pcurves)
+    /// Whether a shell is closed: every non-degenerated edge is used exactly twice by the shell's faces (a seam counts twice through its two pcurves)
     pub fn is_closed(&self, shell_index: usize) -> bool {
         if shell_index >= self.m_shells.len() {
             return false;
@@ -4085,7 +4085,7 @@ impl BRep {
         BRepOrientation::Forward
     }
 
-    /// BRep_Tool::CurveOnSurface(E, F): the pcurve index of an edge on a face's surface for the given use orientation (the REVERSED pcurve on a seam); -1 if none
+    /// The pcurve index of an edge on a face's surface for the given use orientation (the REVERSED pcurve on a seam); -1 if none
     pub fn pcurve_index(
         &self,
         edge_index: usize,

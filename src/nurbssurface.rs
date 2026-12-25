@@ -407,7 +407,7 @@ impl NurbsSurface {
         Ok(surface)
     }
 
-    /// Construct from points[iv][iu], weights[iv][iu], distinct knots and multiplicities per direction (OCCT convention).
+    /// Construct from points[iv][iu], weights[iv][iu], distinct knots and multiplicities per direction.
     pub fn create_from_parameters(
         points: &[Vec<Point>],
         weights: &[Vec<f64>],

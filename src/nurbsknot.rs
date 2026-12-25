@@ -43,7 +43,7 @@ pub enum CurveNurbsKnotStyle {
 pub enum CurveInterpStyle {
     #[default]
     Rhino = 0, // Bessel end tangents matching Rhino.
-    Occt = 1, // Cubic Lagrange end tangents matching OCCT.
+    Occt = 1, // End tangents of the cubic Lagrange polynomial through the end points.
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
